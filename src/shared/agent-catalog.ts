@@ -1,6 +1,6 @@
 // 対応する Agent CLI のカタログ定義 (静的メタデータ)
 
-export type AgentCliId = 'claude-code' | 'codex' | 'grok' | 'opencode' | 'opencode-ollama' | 'pi-ollama';
+export type AgentCliId = 'claude-code' | 'codex' | 'grok' | 'opencode-ollama' | 'pi-ollama';
 
 export type AgentCliDefinition = {
     id: AgentCliId;
@@ -34,13 +34,6 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         displayName: 'Grok CLI',
         command: 'grok',
         packageName: '@xai-official/grok',
-        requiresModel: false,
-    },
-    {
-        id: 'opencode',
-        displayName: 'opencode',
-        command: 'opencode',
-        packageName: '@opencode/cli',
         requiresModel: false,
     },
     {

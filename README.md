@@ -27,13 +27,11 @@ The communication protocol follows the CustomTranslate endpoint specification of
 | Claude Code | `claude` | `@anthropic-ai/claude-code` | 5 |
 | Codex CLI | `codex` | `@openai/codex` | 5 |
 | Grok CLI | `grok` | `@xai-official/grok` | 5 |
-| opencode | `opencode` | `@opencode/cli` | 1 |
 | OpenCode (Ollama) | `ollama launch opencode --model <model>` | Ollama + opencode | 1 |
 | pi (Ollama) | `ollama launch pi --model <model>` | Ollama + pi | 1 |
 
 Install each agent CLI beforehand and complete its login (authentication) procedure.
-opencode and OpenCode (Ollama) require opencode v2 (`@opencode/cli`).
-OpenCode (Ollama) requires both Ollama and opencode. Select its Ollama model in its agent settings before starting it.
+OpenCode (Ollama) requires both Ollama and opencode v2 (`@opencode/cli`). Select its Ollama model in its agent settings before starting it.
 pi (Ollama) requires Ollama and pi 0.99.0 or later (`@earendil-works/pi-coding-agent`). Select its Ollama model in its agent settings before starting it.
 OpenCode (Ollama) and pi (Ollama) use the Ollama configured under "API connection" (its Base URL, or the default when empty). Their model can only be chosen from that Ollama's model list, and the server does not start if the saved model is no longer available there.
 For OpenCode (Ollama) and pi (Ollama), pull the Ollama model (`ollama pull <model>`) and install the agent CLI beforehand; downloading them while the server starts can exceed the startup time limit.

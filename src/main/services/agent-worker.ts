@@ -15,7 +15,7 @@ export type { TranslationRequest } from './prompt-builder';
 //
 // 起動オーバーヘッドを最小化するため、全ワーカーがプロセスを保持する:
 // - claude-code: stream-json モードの常駐プロセスを維持し、複数の翻訳依頼で再利用する
-// - grok / opencode / OpenCode (Ollama): ACP (JSON-RPC over stdio) の常駐プロセスを維持する
+// - grok / OpenCode (Ollama): ACP (JSON-RPC over stdio) の常駐プロセスを維持する
 // - codex: app-server (JSONL over stdio) の常駐プロセスを維持する
 // - pi (Ollama): pi の RPC モード (JSONL over stdio) の常駐プロセスを維持する
 //
@@ -595,7 +595,7 @@ function ollamaLaunchEnv(ollamaHost: string | null): NodeJS.ProcessEnv {
     return ollamaHost ? { OLLAMA_HOST: ollamaHost } : {};
 }
 
-// grok / opencode / OpenCode (Ollama) 用の常駐ワーカー
+// grok / OpenCode (Ollama) 用の常駐ワーカー
 // ACP (Agent Client Protocol) の stdio モードで JSON-RPC により対話する
 class AcpWorker implements TranslationWorker {
     private disposed = false;
@@ -612,7 +612,7 @@ class AcpWorker implements TranslationWorker {
 
     constructor(
         readonly index: number,
-        private readonly agentId: 'grok' | 'opencode' | 'opencode-ollama',
+        private readonly agentId: 'grok' | 'opencode-ollama',
         private readonly resolvedPath: string,
         private readonly maxUses: number,
         private readonly modelName: string | null,
@@ -677,11 +677,9 @@ class AcpWorker implements TranslationWorker {
         let args: string[];
         if (this.agentId === 'grok') {
             args = ['agent', 'stdio'];
-        } else if (this.agentId === 'opencode') {
-            // opencode acp は --cwd オプションを持たないため、作業ディレクトリはプロセスの cwd で指定する
-            args = ['acp'];
         } else {
             if (!this.modelName) throw new Error('Ollama model name is required');
+            // opencode acp は --cwd オプションを持たないため、作業ディレクトリはプロセスの cwd で指定する
             args = ['launch', 'opencode', '--model', this.modelName, '--yes', '--', 'acp'];
         }
         const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
@@ -1200,7 +1198,6 @@ export function createTranslationWorker(
         case 'codex':
             return new PersistentCodexWorker(index, resolvedPath, maxUses, modelName ?? '');
         case 'grok':
-        case 'opencode':
         case 'opencode-ollama':
             return new AcpWorker(index, agentId, resolvedPath, maxUses, modelName, ollamaHost);
         case 'pi-ollama':

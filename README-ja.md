@@ -27,13 +27,11 @@ Agent CLI Translate Server は、[XUnity.AutoTranslator](https://github.com/bbep
 | Claude Code | `claude` | `@anthropic-ai/claude-code` | 5 |
 | Codex CLI | `codex` | `@openai/codex` | 5 |
 | Grok CLI | `grok` | `@xai-official/grok` | 5 |
-| opencode | `opencode` | `@opencode/cli` | 1 |
 | OpenCode (Ollama) | `ollama launch opencode --model <model>` | Ollama + opencode | 1 |
 | pi (Ollama) | `ollama launch pi --model <model>` | Ollama + pi | 1 |
 
 各 Agent CLI は事前にインストールし、それぞれの手順でログイン (認証) を済ませておいてください。
-opencode と OpenCode (Ollama) は opencode v2 (`@opencode/cli`) が必要です。
-OpenCode (Ollama) では Ollama と opencode の両方を事前にインストールし、開始前に Agent 個別設定で Ollama モデルを選択して保存してください。
+OpenCode (Ollama) では Ollama と opencode v2 (`@opencode/cli`) の両方を事前にインストールし、開始前に Agent 個別設定で Ollama モデルを選択して保存してください。
 pi (Ollama) では Ollama と pi 0.99.0 以降 (`@earendil-works/pi-coding-agent`) が必要です。開始前に Agent 個別設定で Ollama モデルを選択して保存してください。
 OpenCode (Ollama) と pi (Ollama) は「API 接続」の Ollama 設定 (Base URL。未設定時は既定値) の Ollama を使用します。モデルはその Ollama のモデル一覧からのみ選択でき、保存済みのモデルがその Ollama に無い場合はサーバーを開始しません。
 OpenCode (Ollama) と pi (Ollama) では、Ollama モデルの取得 (`ollama pull <model>`) と Agent CLI のインストールを事前に済ませてください。サーバー開始時にダウンロードすると起動の待ち時間を超えることがあります。

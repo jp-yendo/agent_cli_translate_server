@@ -15,7 +15,6 @@ export const DEFAULT_MAX_CONCURRENCY: Record<AgentCliId, number> = {
     'claude-code': 5,
     codex: 5,
     grok: 5,
-    opencode: 1,
     'opencode-ollama': 1,
     'pi-ollama': 1,
 };
