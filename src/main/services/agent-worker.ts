@@ -76,11 +76,11 @@ function withTimeout<T>(promise: Promise<T>, onTimeout: () => void): Promise<T> 
     });
 }
 
-function spawnCli(resolvedPath: string, args: string[]): ChildProcess {
+function spawnCli(resolvedPath: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
     const plan = buildCliLaunchPlan(resolvedPath, args);
     const child = spawn(plan.file, plan.args, {
         cwd: getWorkerCwd(),
-        env: plan.env,
+        env: { ...plan.env, ...extraEnv },
         shell: plan.useShell,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -590,6 +590,11 @@ class PersistentClaudeWorker implements TranslationWorker {
     }
 }
 
+// ollama launch に接続先の Ollama を指定する環境変数 (未指定時は ollama の既定値を使う)
+function ollamaLaunchEnv(ollamaHost: string | null): NodeJS.ProcessEnv {
+    return ollamaHost ? { OLLAMA_HOST: ollamaHost } : {};
+}
+
 // grok / opencode / OpenCode (Ollama) 用の常駐ワーカー
 // ACP (Agent Client Protocol) の stdio モードで JSON-RPC により対話する
 class AcpWorker implements TranslationWorker {
@@ -610,7 +615,8 @@ class AcpWorker implements TranslationWorker {
         private readonly agentId: 'grok' | 'opencode' | 'opencode-ollama',
         private readonly resolvedPath: string,
         private readonly maxUses: number,
-        private readonly modelName: string | null
+        private readonly modelName: string | null,
+        private readonly ollamaHost: string | null
     ) {}
 
     get alive(): boolean {
@@ -678,7 +684,8 @@ class AcpWorker implements TranslationWorker {
             if (!this.modelName) throw new Error('Ollama model name is required');
             args = ['launch', 'opencode', '--model', this.modelName, '--yes', '--', 'acp'];
         }
-        const child = spawnCli(this.resolvedPath, args);
+        const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
+        const child = spawnCli(this.resolvedPath, args, env);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -930,7 +937,8 @@ class PiRpcWorker implements TranslationWorker {
         private readonly agentId: 'pi-ollama',
         private readonly resolvedPath: string,
         private readonly maxUses: number,
-        private readonly modelName: string | null
+        private readonly modelName: string | null,
+        private readonly ollamaHost: string | null
     ) {}
 
     get alive(): boolean {
@@ -991,7 +999,7 @@ class PiRpcWorker implements TranslationWorker {
         if (!this.modelName) throw new Error('Ollama model name is required');
         // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
         const args = ['launch', 'pi', '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
-        const child = spawnCli(this.resolvedPath, args);
+        const child = spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -1183,7 +1191,8 @@ export function createTranslationWorker(
     resolvedPath: string,
     index: number,
     maxUses: number,
-    modelName: string | null
+    modelName: string | null,
+    ollamaHost: string | null = null
 ): TranslationWorker {
     switch (agentId) {
         case 'claude-code':
@@ -1193,9 +1202,9 @@ export function createTranslationWorker(
         case 'grok':
         case 'opencode':
         case 'opencode-ollama':
-            return new AcpWorker(index, agentId, resolvedPath, maxUses, modelName);
+            return new AcpWorker(index, agentId, resolvedPath, maxUses, modelName, ollamaHost);
         case 'pi-ollama':
-            return new PiRpcWorker(index, agentId, resolvedPath, maxUses, modelName);
+            return new PiRpcWorker(index, agentId, resolvedPath, maxUses, modelName, ollamaHost);
         default:
             throw new Error(`Unsupported agent: ${agentId}`);
     }

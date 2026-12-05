@@ -10,7 +10,7 @@ import type { ApiConnectionTestResult } from '../../shared/types';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
-function resolveBaseUrl(providerId: ApiProviderId, config: ApiProviderConfig): string {
+export function resolveApiBaseUrl(providerId: ApiProviderId, config: ApiProviderConfig): string {
     return config.baseUrl.trim() || getApiProviderDefinition(providerId).defaultBaseUrl;
 }
 
@@ -38,7 +38,7 @@ function normalize(names: string[]): string[] {
 }
 
 export async function listApiModels(providerId: ApiProviderId, config: ApiProviderConfig): Promise<string[]> {
-    const baseUrl = resolveBaseUrl(providerId, config);
+    const baseUrl = resolveApiBaseUrl(providerId, config);
     const apiKey = config.apiKey.trim();
 
     if (providerId === 'ollama') {
