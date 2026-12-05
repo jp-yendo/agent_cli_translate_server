@@ -1,6 +1,6 @@
 import { execFile } from 'child_process';
 import fs from 'fs';
-import { AGENT_CLI_DEFINITIONS, formatAgentCommandLabel } from '../../shared/agent-catalog';
+import { AGENT_CLI_DEFINITIONS, formatAgentCommandLabel, getRequiredCommands } from '../../shared/agent-catalog';
 import type { AgentCliAvailability } from '../../shared/types';
 
 // PATH 上から Agent CLI コマンドを検出する
@@ -40,7 +40,7 @@ function resolveVoltaShim(command: string, resolvedPath: string): Promise<string
     });
 }
 
-function lookupCommand(command: string): Promise<string | null> {
+export function lookupCommand(command: string): Promise<string | null> {
     return new Promise(resolve => {
         const isWindows = process.platform === 'win32';
         const finder = isWindows ? 'where' : 'which';
@@ -78,15 +78,25 @@ export async function detectAgents(): Promise<AgentCliAvailability[]> {
             if (resolvedPath && process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolvedPath)) {
                 resolvedPath = await resolveVoltaShim(def.command, resolvedPath);
             }
+            // Ollama 経由の Agent CLI は連携先 (opencode / pi) も PATH 上に必要とする
+            // ollama launch による連携先の自動インストールを避けるため、見つからない場合は利用不可とする
+            const missingCommands: string[] = resolvedPath ? [] : [def.command];
+            for (const command of getRequiredCommands(def).slice(1)) {
+                if (!(await lookupCommand(command))) missingCommands.push(command);
+            }
+            const available = missingCommands.length === 0;
             const availability: AgentCliAvailability = {
                 id: def.id,
                 displayName: def.displayName,
                 command: formatAgentCommandLabel(def),
                 packageName: def.packageName,
-                available: resolvedPath !== null,
+                available,
             };
-            if (resolvedPath) {
+            if (available && resolvedPath) {
                 availability.resolvedPath = resolvedPath;
+            }
+            if (!available) {
+                availability.missingCommands = missingCommands;
             }
             return availability;
         })

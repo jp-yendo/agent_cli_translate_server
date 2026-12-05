@@ -93,7 +93,8 @@ async function buildPoolOptions(engineId: EngineId): Promise<{
     const availabilities = await detectAgents();
     const availability = availabilities.find(a => a.id === engineId);
     if (!availability?.available || !availability.resolvedPath) {
-        throw new Error(`Agent CLI command not found: ${definition.command}`);
+        const missing = availability?.missingCommands ?? [definition.command];
+        throw new Error(`Agent CLI command not found: ${missing.join(', ')}`);
     }
     const agentConfig = settings.agents[engineId];
     let modelName = agentConfig.modelName;

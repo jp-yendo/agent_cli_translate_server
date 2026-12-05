@@ -71,6 +71,11 @@ export function formatAgentCommandLabel(def: AgentCliDefinition): string {
     return def.ollamaIntegration ? `${def.command} / ${def.ollamaIntegration}` : def.command;
 }
 
+// 起動に必要な PATH 上のコマンド (Ollama 経由の Agent CLI は ollama と連携先の両方)
+export function getRequiredCommands(def: AgentCliDefinition): string[] {
+    return def.ollamaIntegration ? [def.command, def.ollamaIntegration] : [def.command];
+}
+
 // ollama launch の連携先 (Ollama 経由で起動しない Agent CLI では例外)
 export function getOllamaIntegration(id: AgentCliId): string {
     const integration = getAgentCliDefinition(id).ollamaIntegration;

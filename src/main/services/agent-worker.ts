@@ -3,6 +3,7 @@ import fs from 'fs';
 import { AGENT_EXECUTION_TIMEOUT_MS, getAppRootDir } from '../../shared/constants';
 import { getOllamaIntegration, type AgentCliId } from '../../shared/agent-catalog';
 import { buildCliLaunchPlan } from '../utils/cli-spawn';
+import { lookupCommand } from './agent-detector';
 import { flattenChatMessages, runTranslationAttempts, type TranslationRequest } from './prompt-builder';
 
 export type { TranslationRequest } from './prompt-builder';
@@ -590,6 +591,14 @@ class PersistentClaudeWorker implements TranslationWorker {
     }
 }
 
+// ollama launch は連携先 (opencode / pi) が無いと --yes により自動インストールへ進むため、
+// プロセスの再起動ごとに連携先が PATH 上にあることを確認してから起動する
+async function ensureOllamaIntegrationInstalled(integration: string): Promise<void> {
+    if (!(await lookupCommand(integration))) {
+        throw new Error(`Agent CLI command not found: ${integration}. Install it before starting`);
+    }
+}
+
 // ollama launch に接続先の Ollama を指定する環境変数 (未指定時は ollama の既定値を使う)
 function ollamaLaunchEnv(ollamaHost: string | null): NodeJS.ProcessEnv {
     return ollamaHost ? { OLLAMA_HOST: ollamaHost } : {};
@@ -679,8 +688,10 @@ class AcpWorker implements TranslationWorker {
             args = ['agent', 'stdio'];
         } else {
             if (!this.modelName) throw new Error('Ollama model name is required');
+            const integration = getOllamaIntegration(this.agentId);
+            await ensureOllamaIntegrationInstalled(integration);
             // opencode acp は --cwd オプションを持たないため、作業ディレクトリはプロセスの cwd で指定する
-            args = ['launch', getOllamaIntegration(this.agentId), '--model', this.modelName, '--yes', '--', 'acp'];
+            args = ['launch', integration, '--model', this.modelName, '--yes', '--', 'acp'];
         }
         const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
         const child = spawnCli(this.resolvedPath, args, env);
@@ -995,16 +1006,10 @@ class PiRpcWorker implements TranslationWorker {
     // プロセスを起動し、get_state の成功とモデル選択済みであることを起動完了条件とする
     private async startProcess(): Promise<void> {
         if (!this.modelName) throw new Error('Ollama model name is required');
+        const integration = getOllamaIntegration(this.agentId);
+        await ensureOllamaIntegrationInstalled(integration);
         // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
-        const args = [
-            'launch',
-            getOllamaIntegration('pi-ollama'),
-            '--model',
-            this.modelName,
-            '--yes',
-            '--',
-            ...PI_RPC_ARGS,
-        ];
+        const args = ['launch', integration, '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
         const child = spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
         this.stdoutBuffer = '';
         this.stderrTail = '';

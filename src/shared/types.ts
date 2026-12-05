@@ -38,6 +38,8 @@ export type AgentCliAvailability = {
     available: boolean;
     // 検出されたコマンドのフルパス
     resolvedPath?: string;
+    // 起動に必要だが PATH 上に見つからなかったコマンド
+    missingCommands?: string[];
 };
 
 // 設定ファイル全体 (~/.agent_cli_translate_server/settings.json)

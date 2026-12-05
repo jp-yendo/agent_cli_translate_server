@@ -34,7 +34,7 @@ Install each agent CLI beforehand and complete its login (authentication) proced
 OpenCode (Ollama) requires both Ollama and opencode v2 (`@opencode/cli`). Select its Ollama model in its agent settings before starting it.
 pi (Ollama) requires Ollama and pi 0.99.0 or later (`@earendil-works/pi-coding-agent`). Select its Ollama model in its agent settings before starting it.
 OpenCode (Ollama) and pi (Ollama) use the Ollama configured under "API connection" (its Base URL, or the default when empty). Their model can only be chosen from that Ollama's model list, and the server does not start if the saved model is no longer available there.
-For OpenCode (Ollama) and pi (Ollama), pull the Ollama model (`ollama pull <model>`) and install the agent CLI beforehand; downloading them while the server starts can exceed the startup time limit.
+OpenCode (Ollama) and pi (Ollama) are shown only when both `ollama` and the agent CLI (`opencode` / `pi`) are found on PATH. This app never lets `ollama launch` install a missing agent CLI automatically, so install it yourself beforehand. Also pull the Ollama model (`ollama pull <model>`) beforehand; downloading it while the server starts can exceed the startup time limit.
 
 ### Supported API providers
 
