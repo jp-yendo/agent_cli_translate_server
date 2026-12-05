@@ -20,7 +20,11 @@ export default {
         maxConcurrency: '同時起動数',
         maxUses: 'プロセス最大利用回数',
         ollamaModel: 'モデル',
-        ollamaModelRequired: 'モデルを入力して保存してください。',
+        ollamaModelRequired: '一覧からモデルを選択して保存してください。',
+        ollamaModelNotFound: 'モデル「{{model}}」は Ollama にありません。一覧から選択し直して保存してください。',
+        ollamaModelListFailed: 'Ollama のモデル一覧を取得できませんでした: {{error}}',
+        ollamaModelSource: '「API 接続」の Ollama 設定で取得したモデルから選択します。',
+        ollamaModelPlaceholder: 'モデル選択から選んでください',
         apiBaseUrl: 'Base URL',
         apiKey: 'API Key',
         apiModel: 'モデル',
@@ -43,8 +47,7 @@ export default {
     },
     logs: {
         statusStopped: '停止中',
-        statusRunning:
-            '{{agent}} (http://{{host}}:{{port}}) - 稼働中: {{active}} / 処理中: {{busy}} / 待ち: {{queue}}',
+        statusRunning: '{{agent}} (http://{{host}}:{{port}}) - 稼働中: {{active}} / 処理中: {{busy}} / 待ち: {{queue}}',
         statusRunningApi: '{{agent}} (http://{{host}}:{{port}}) - 処理中: {{busy}} / 待ち: {{queue}}',
         autoScroll: '自動スクロール',
         empty: 'ログはまだありません。',

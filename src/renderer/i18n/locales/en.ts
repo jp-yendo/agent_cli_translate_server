@@ -20,7 +20,12 @@ export default {
         maxConcurrency: 'Max concurrent agents',
         maxUses: 'Maximum process uses',
         ollamaModel: 'Model',
-        ollamaModelRequired: 'Enter a model and save the settings.',
+        ollamaModelRequired: 'Select a model from the list and save the settings.',
+        ollamaModelNotFound:
+            'The model "{{model}}" is not available in Ollama. Select a model from the list again and save the settings.',
+        ollamaModelListFailed: 'Could not get the Ollama model list: {{error}}',
+        ollamaModelSource: 'Choose from the models available with the Ollama settings under "API connection".',
+        ollamaModelPlaceholder: 'Choose with Select model',
         apiBaseUrl: 'Base URL',
         apiKey: 'API Key',
         apiModel: 'Model',

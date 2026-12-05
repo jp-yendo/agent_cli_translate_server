@@ -7,14 +7,7 @@ import {
     Box,
     Button,
     CircularProgress,
-    Dialog,
-    DialogActions,
-    DialogContent,
-    DialogTitle,
     Divider,
-    List,
-    ListItemButton,
-    ListItemText,
     MenuItem,
     Stack,
     TextField,
@@ -25,11 +18,14 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import { useTranslation } from 'react-i18next';
+import { getAgentCliDefinition } from '@shared/agent-catalog';
+import { findOllamaModel } from '@shared/ollama-model';
 import { API_PROVIDER_DEFINITIONS, type ApiProviderDefinition } from '@shared/api-provider-catalog';
 import type { AgentCliAvailability } from '@shared/types';
 import type { AgentCliConfig } from '@shared/models/agent-cli-config';
 import type { ApiProviderConfig } from '@shared/models/api-provider-config';
 import { useAppStore } from '../store';
+import ModelSelectDialog from './ModelSelectDialog';
 
 // 翻訳サーバーの起動画面
 // 対応する Agent CLI と API プロバイダーを一覧表示し、各エンジンの設定と開始/停止を行う
@@ -46,20 +42,28 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
     const saveAgentConfig = useAppStore(state => state.saveAgentConfig);
     const startServer = useAppStore(state => state.startServer);
     const stopServer = useAppStore(state => state.stopServer);
+    const listApiModels = useAppStore(state => state.listApiModels);
 
     const savedConfig = settings?.agents[agent.id];
-    const requiresModel = agent.id === 'opencode-ollama';
+    const requiresModel = getAgentCliDefinition(agent.id).requiresModel;
 
     const [draft, setDraft] = React.useState<AgentCliConfig | null>(null);
     const [busy, setBusy] = React.useState(false);
     const [expanded, setExpanded] = React.useState(false);
-    const [modelRequired, setModelRequired] = React.useState(false);
+    // モデル欄のエラー表示 (未選択 / Ollama に存在しない / 一覧取得失敗)
+    const [modelProblem, setModelProblem] = React.useState<string | null>(null);
     const modelInputRef = React.useRef<HTMLInputElement>(null);
+
+    // モデル選択ダイアログ (一覧は API 接続の Ollama 設定で取得する)
+    const [modelDialogOpen, setModelDialogOpen] = React.useState(false);
+    const [modelLoading, setModelLoading] = React.useState(false);
+    const [modelList, setModelList] = React.useState<string[]>([]);
+    const [modelError, setModelError] = React.useState<string | null>(null);
 
     React.useEffect(() => {
         if (savedConfig) {
             setDraft({ ...savedConfig });
-            if (savedConfig.modelName) setModelRequired(false);
+            if (savedConfig.modelName) setModelProblem(null);
         }
     }, [savedConfig]);
 
@@ -72,21 +76,50 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
         draft.modelName !== savedConfig.modelName;
     const startDisabled = !agent.available || (status.running && !isRunningSelf) || busy;
 
+    const ollamaConfig = settings?.apiProviders.ollama;
+
+    // モデル欄を開いてエラーを示す
+    const showModelProblem = (message: string) => {
+        setExpanded(true);
+        setModelProblem(message);
+        setTimeout(() => modelInputRef.current?.focus(), 0);
+    };
+
+    // 保存済みモデルが API 接続の Ollama に存在するかを確認する (開始前の事前チェック)
+    const verifySavedModel = async (): Promise<boolean> => {
+        const modelName = savedConfig.modelName?.trim();
+        if (!modelName) {
+            showModelProblem(t('server.ollamaModelRequired'));
+            return false;
+        }
+        if (!ollamaConfig) return false;
+        try {
+            const models = await listApiModels('ollama', ollamaConfig);
+            if (!findOllamaModel(models, modelName)) {
+                showModelProblem(t('server.ollamaModelNotFound', { model: modelName }));
+                return false;
+            }
+        } catch (error) {
+            showModelProblem(
+                t('server.ollamaModelListFailed', { error: error instanceof Error ? error.message : String(error) })
+            );
+            return false;
+        }
+        return true;
+    };
+
     const handleStartStop = async (event: React.MouseEvent) => {
         event.stopPropagation();
-        if (!isRunningSelf && requiresModel && !savedConfig.modelName?.trim()) {
-            setExpanded(true);
-            setModelRequired(true);
-            setTimeout(() => modelInputRef.current?.focus(), 0);
-            return;
-        }
         setBusy(true);
         try {
             if (isRunningSelf) {
                 await stopServer();
-            } else {
-                await startServer(agent.id);
+                return;
             }
+            if (requiresModel && !(await verifySavedModel())) {
+                return;
+            }
+            await startServer(agent.id);
         } finally {
             setBusy(false);
         }
@@ -98,10 +131,31 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
         const modelName = draft.modelName?.trim() || null;
         try {
             await saveAgentConfig(agent.id, { ...draft, maxConcurrency, maxUses, modelName });
-            if (modelName) setModelRequired(false);
+            if (modelName) setModelProblem(null);
         } catch {
             // エラーはストアの lastError 経由で Snackbar に表示される
         }
+    };
+
+    const handleOpenModelDialog = async () => {
+        if (!ollamaConfig) return;
+        setModelDialogOpen(true);
+        setModelLoading(true);
+        setModelError(null);
+        setModelList([]);
+        try {
+            setModelList(await listApiModels('ollama', ollamaConfig));
+        } catch (error) {
+            setModelError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setModelLoading(false);
+        }
+    };
+
+    const handleSelectModel = (model: string) => {
+        setDraft({ ...draft, modelName: model });
+        setModelProblem(null);
+        setModelDialogOpen(false);
     };
 
     return (
@@ -147,17 +201,32 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
                             sx={{ width: 180 }}
                         />
                         {requiresModel && (
-                            <TextField
-                                label={t('server.ollamaModel')}
-                                size='small'
-                                value={draft.modelName ?? ''}
-                                onChange={event => setDraft({ ...draft, modelName: event.target.value })}
-                                inputRef={modelInputRef}
-                                placeholder={t('server.modelPlaceholder')}
-                                error={modelRequired}
-                                helperText={modelRequired ? t('server.ollamaModelRequired') : undefined}
-                                sx={{ minWidth: 320, flexGrow: 1 }}
-                            />
+                            <Stack direction='row' spacing={1} sx={{ alignItems: 'flex-start', flexGrow: 1 }}>
+                                <TextField
+                                    label={t('server.ollamaModel')}
+                                    size='small'
+                                    value={draft.modelName ?? ''}
+                                    onClick={handleOpenModelDialog}
+                                    inputRef={modelInputRef}
+                                    placeholder={t('server.ollamaModelPlaceholder')}
+                                    error={modelProblem !== null}
+                                    helperText={modelProblem ?? t('server.ollamaModelSource')}
+                                    slotProps={{
+                                        inputLabel: { shrink: true },
+                                        htmlInput: { readOnly: true, style: { cursor: 'pointer' } },
+                                    }}
+                                    sx={{ minWidth: 260, flexGrow: 1 }}
+                                />
+                                <Button
+                                    variant='outlined'
+                                    size='small'
+                                    startIcon={<FormatListBulletedIcon />}
+                                    onClick={handleOpenModelDialog}
+                                    sx={{ flexShrink: 0, height: 40, whiteSpace: 'nowrap' }}
+                                >
+                                    {t('server.apiModelSelect')}
+                                </Button>
+                            </Stack>
                         )}
                     </Stack>
                     <Divider />
@@ -171,6 +240,15 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
                     </Stack>
                 </Stack>
             </AccordionDetails>
+            <ModelSelectDialog
+                open={modelDialogOpen}
+                loading={modelLoading}
+                error={modelError}
+                models={modelList}
+                selected={draft.modelName}
+                onSelect={handleSelectModel}
+                onClose={() => setModelDialogOpen(false)}
+            />
         </Accordion>
     );
 }
@@ -407,41 +485,15 @@ function ApiProviderAccordion({ definition }: ApiProviderAccordionProps) {
                     </Stack>
                 </Stack>
             </AccordionDetails>
-            <Dialog open={modelDialogOpen} onClose={() => setModelDialogOpen(false)} fullWidth maxWidth='xs'>
-                <DialogTitle>{t('server.modelDialogTitle')}</DialogTitle>
-                <DialogContent dividers>
-                    {modelLoading && (
-                        <Stack direction='row' spacing={1.5} sx={{ alignItems: 'center', py: 2 }}>
-                            <CircularProgress size={20} />
-                            <Typography variant='body2'>{t('server.modelDialogLoading')}</Typography>
-                        </Stack>
-                    )}
-                    {!modelLoading && modelError && (
-                        <Alert severity='error'>{t('server.modelDialogError', { error: modelError })}</Alert>
-                    )}
-                    {!modelLoading && !modelError && modelList.length === 0 && (
-                        <Typography variant='body2' sx={{ color: 'text.secondary', py: 1 }}>
-                            {t('server.modelDialogEmpty')}
-                        </Typography>
-                    )}
-                    {!modelLoading && !modelError && modelList.length > 0 && (
-                        <List dense disablePadding>
-                            {modelList.map(model => (
-                                <ListItemButton
-                                    key={model}
-                                    selected={model === draft.model}
-                                    onClick={() => handleSelectModel(model)}
-                                >
-                                    <ListItemText primary={model} />
-                                </ListItemButton>
-                            ))}
-                        </List>
-                    )}
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setModelDialogOpen(false)}>{t('server.cancel')}</Button>
-                </DialogActions>
-            </Dialog>
+            <ModelSelectDialog
+                open={modelDialogOpen}
+                loading={modelLoading}
+                error={modelError}
+                models={modelList}
+                selected={draft.model}
+                onSelect={handleSelectModel}
+                onClose={() => setModelDialogOpen(false)}
+            />
         </Accordion>
     );
 }

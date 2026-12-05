@@ -3,10 +3,12 @@ import { IPC_CHANNELS } from '../../shared/constants';
 import { getAgentCliDefinition } from '../../shared/agent-catalog';
 import { getApiProviderDefinition, isApiProviderId, type ApiProviderId } from '../../shared/api-provider-catalog';
 import { getEngineDisplayName } from '../../shared/engine-catalog';
+import { findOllamaModel } from '../../shared/ollama-model';
 import type { EngineId, ServerStatus } from '../../shared/types';
 import { AgentPool } from './agent-pool';
 import { detectAgents } from './agent-detector';
 import { createApiWorker } from './api-worker';
+import { listApiModels, resolveApiBaseUrl } from './api-model-service';
 import { createTranslationWorker, type TranslationWorker } from './agent-worker';
 import { addLog } from './log-service';
 import { loadSettings } from './settings-store';
@@ -94,13 +96,35 @@ async function buildPoolOptions(engineId: EngineId): Promise<{
         throw new Error(`Agent CLI command not found: ${definition.command}`);
     }
     const agentConfig = settings.agents[engineId];
-    if (engineId === 'opencode-ollama' && !agentConfig.modelName?.trim()) {
-        throw new Error('An Ollama model name is required for OpenCode (Ollama)');
+    let modelName = agentConfig.modelName;
+    let ollamaHost: string | null = null;
+    if (definition.requiresModel) {
+        // モデルは API 接続の Ollama 設定で取得できる一覧に含まれるものに限る
+        // ollama launch も同じ Ollama を使うよう、その Base URL を OLLAMA_HOST として渡す
+        const ollamaConfig = settings.apiProviders.ollama;
+        ollamaHost = resolveApiBaseUrl('ollama', ollamaConfig);
+        if (!modelName?.trim()) {
+            throw new Error(`An Ollama model name is required for ${definition.displayName}`);
+        }
+        let models: string[];
+        try {
+            models = await listApiModels('ollama', ollamaConfig);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new Error(`Failed to get the model list from Ollama (${ollamaHost}): ${message}`);
+        }
+        const matched = findOllamaModel(models, modelName);
+        if (!matched) {
+            throw new Error(
+                `Ollama model "${modelName}" is not available on ${ollamaHost}. Select a model from the list`
+            );
+        }
+        modelName = matched;
     }
     const resolvedPath = availability.resolvedPath;
     return {
         createWorker: (index: number) =>
-            createTranslationWorker(engineId, resolvedPath, index, agentConfig.maxUses, agentConfig.modelName),
+            createTranslationWorker(engineId, resolvedPath, index, agentConfig.maxUses, modelName, ollamaHost),
         maxConcurrency: agentConfig.maxConcurrency,
         maxLifetimeMs: settings.common.agentRetentionSec * 1000,
     };

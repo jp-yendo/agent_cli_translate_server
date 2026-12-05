@@ -17,6 +17,7 @@ export type { TranslationRequest } from './prompt-builder';
 // - claude-code: stream-json モードの常駐プロセスを維持し、複数の翻訳依頼で再利用する
 // - grok / opencode / OpenCode (Ollama): ACP (JSON-RPC over stdio) の常駐プロセスを維持する
 // - codex: app-server (JSONL over stdio) の常駐プロセスを維持する
+// - pi (Ollama): pi の RPC モード (JSONL over stdio) の常駐プロセスを維持する
 //
 // ワーカー (スロット) の終了は保持期間の経過・サーバー停止・アプリ終了時のみ
 
@@ -75,11 +76,11 @@ function withTimeout<T>(promise: Promise<T>, onTimeout: () => void): Promise<T> 
     });
 }
 
-function spawnCli(resolvedPath: string, args: string[]): ChildProcess {
+function spawnCli(resolvedPath: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
     const plan = buildCliLaunchPlan(resolvedPath, args);
     const child = spawn(plan.file, plan.args, {
         cwd: getWorkerCwd(),
-        env: plan.env,
+        env: { ...plan.env, ...extraEnv },
         shell: plan.useShell,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -589,6 +590,11 @@ class PersistentClaudeWorker implements TranslationWorker {
     }
 }
 
+// ollama launch に接続先の Ollama を指定する環境変数 (未指定時は ollama の既定値を使う)
+function ollamaLaunchEnv(ollamaHost: string | null): NodeJS.ProcessEnv {
+    return ollamaHost ? { OLLAMA_HOST: ollamaHost } : {};
+}
+
 // grok / opencode / OpenCode (Ollama) 用の常駐ワーカー
 // ACP (Agent Client Protocol) の stdio モードで JSON-RPC により対話する
 class AcpWorker implements TranslationWorker {
@@ -609,7 +615,8 @@ class AcpWorker implements TranslationWorker {
         private readonly agentId: 'grok' | 'opencode' | 'opencode-ollama',
         private readonly resolvedPath: string,
         private readonly maxUses: number,
-        private readonly modelName: string | null
+        private readonly modelName: string | null,
+        private readonly ollamaHost: string | null
     ) {}
 
     get alive(): boolean {
@@ -671,12 +678,14 @@ class AcpWorker implements TranslationWorker {
         if (this.agentId === 'grok') {
             args = ['agent', 'stdio'];
         } else if (this.agentId === 'opencode') {
-            args = ['acp', '--cwd', getWorkerCwd()];
+            // opencode acp は --cwd オプションを持たないため、作業ディレクトリはプロセスの cwd で指定する
+            args = ['acp'];
         } else {
             if (!this.modelName) throw new Error('Ollama model name is required');
-            args = ['launch', 'opencode', '--model', this.modelName, '--yes', '--', 'acp', '--cwd', getWorkerCwd()];
+            args = ['launch', 'opencode', '--model', this.modelName, '--yes', '--', 'acp'];
         }
-        const child = spawnCli(this.resolvedPath, args);
+        const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
+        const child = spawnCli(this.resolvedPath, args, env);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -860,12 +869,330 @@ class AcpWorker implements TranslationWorker {
     }
 }
 
+// pi の RPC モードで翻訳に不要な機能を無効化する起動オプション
+// ツール・拡張・スキル・プロンプトテンプレート・テーマ・AGENTS.md 等の読み込みを止め、
+// セッションはディスクへ保存しない
+const PI_RPC_ARGS = [
+    '--mode',
+    'rpc',
+    '--no-session',
+    '--no-tools',
+    '--no-extensions',
+    '--no-skills',
+    '--no-prompt-templates',
+    '--no-themes',
+    '--no-context-files',
+    '--no-approve',
+];
+
+type PiRpcRecord = {
+    id?: string;
+    type?: string;
+    command?: string;
+    success?: boolean;
+    error?: string;
+    data?: { disposition?: string; model?: unknown };
+    assistantMessageEvent?: { type?: string; delta?: string };
+    message?: {
+        role?: string;
+        content?: unknown;
+        stopReason?: string;
+        errorMessage?: string;
+    };
+};
+
+// pi の AssistantMessage から text ブロックのみを連結する (思考ブロック等は含めない)
+function extractPiAssistantText(content: unknown): string {
+    if (!Array.isArray(content)) return '';
+    return content
+        .map(block => {
+            const item = block as { type?: string; text?: unknown };
+            return item.type === 'text' && typeof item.text === 'string' ? item.text : '';
+        })
+        .join('');
+}
+
+// pi (Ollama) 用の常駐ワーカー
+// RPC モード (JSONL over stdio) で、コマンドへの response と実行イベントを受け取る
+class PiRpcWorker implements TranslationWorker {
+    private disposed = false;
+    private child: ChildProcess | null = null;
+    private stdoutBuffer = '';
+    private stderrTail = '';
+    private nextRequestId = 1;
+    private readonly pendingById = new Map<string, RpcPending>();
+    private ready: Promise<void> | null = null;
+    private processStartedAtValue = 0;
+    private useCount = 0;
+    // 実行中のプロンプト (agent_settled で確定する)
+    private activeRun: {
+        text: string;
+        error: string | null;
+        resolve(text: string): void;
+        reject(error: Error): void;
+    } | null = null;
+
+    constructor(
+        readonly index: number,
+        private readonly agentId: 'pi-ollama',
+        private readonly resolvedPath: string,
+        private readonly maxUses: number,
+        private readonly modelName: string | null,
+        private readonly ollamaHost: string | null
+    ) {}
+
+    get alive(): boolean {
+        return !this.disposed;
+    }
+
+    get processStartedAt(): number {
+        return this.processStartedAtValue;
+    }
+
+    isReusable(): boolean {
+        return (
+            !this.disposed &&
+            this.ready !== null &&
+            this.child !== null &&
+            this.child.exitCode === null &&
+            !this.child.killed
+        );
+    }
+
+    async warmUp(): Promise<void> {
+        if (this.disposed) throw new Error('Worker is already disposed');
+        const ready = this.ready ?? this.startProcess();
+        this.ready = ready;
+        try {
+            await withTimeout(ready, () => {
+                this.ready = null;
+                if (this.child) killProcessTree(this.child);
+            });
+        } catch (error) {
+            if (this.ready === ready) this.ready = null;
+            throw error;
+        }
+    }
+
+    private send(payload: Record<string, unknown>): void {
+        if (!this.child?.stdin?.writable) {
+            throw new Error(`${this.agentId} RPC stdin is not writable`);
+        }
+        this.child.stdin.write(`${JSON.stringify(payload)}\n`);
+    }
+
+    private request(type: string, params: Record<string, unknown> = {}): Promise<unknown> {
+        return new Promise((resolve, reject) => {
+            const id = `req-${this.nextRequestId++}`;
+            this.pendingById.set(id, { resolve, reject });
+            try {
+                this.send({ id, type, ...params });
+            } catch (error) {
+                this.pendingById.delete(id);
+                reject(error instanceof Error ? error : new Error(String(error)));
+            }
+        });
+    }
+
+    // プロセスを起動し、get_state の成功とモデル選択済みであることを起動完了条件とする
+    private async startProcess(): Promise<void> {
+        if (!this.modelName) throw new Error('Ollama model name is required');
+        // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
+        const args = ['launch', 'pi', '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
+        const child = spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
+        this.stdoutBuffer = '';
+        this.stderrTail = '';
+        this.useCount = 0;
+        child.stdout?.on('data', (chunk: string) => this.handleStdout(chunk));
+        child.stderr?.on('data', (chunk: string) => {
+            this.stderrTail = (this.stderrTail + chunk).slice(-2000);
+        });
+        child.on('error', error => this.handleExit(child, error));
+        child.on('close', code =>
+            this.handleExit(
+                child,
+                new Error(`${this.agentId} process exited with code ${String(code)}: ${this.stderrTail.slice(-300)}`)
+            )
+        );
+        this.child = child;
+        this.processStartedAtValue = Date.now();
+        await waitForSpawn(child);
+
+        const state = (await this.request('get_state')) as { model?: unknown } | undefined;
+        if (!state?.model) {
+            throw new Error(`${this.agentId} has no model selected. Configure a default model in pi first`);
+        }
+    }
+
+    // 改行 (LF) のみでレコードを区切る (U+2028/U+2029 は JSON 文字列中に現れ得るため区切りにしない)
+    private handleStdout(chunk: string): void {
+        this.stdoutBuffer += chunk;
+        let newlineIndex = this.stdoutBuffer.indexOf('\n');
+        while (newlineIndex >= 0) {
+            const line = this.stdoutBuffer.slice(0, newlineIndex).trim();
+            this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1);
+            if (line) {
+                this.handleLine(line);
+            }
+            newlineIndex = this.stdoutBuffer.indexOf('\n');
+        }
+    }
+
+    private handleLine(line: string): void {
+        let record: PiRpcRecord;
+        try {
+            record = JSON.parse(line) as PiRpcRecord;
+        } catch {
+            return;
+        }
+
+        // 自分のコマンドへの応答
+        if (record.type === 'response') {
+            const pending = record.id !== undefined ? this.pendingById.get(record.id) : undefined;
+            if (!pending || record.id === undefined) return;
+            this.pendingById.delete(record.id);
+            if (record.success === false) {
+                pending.reject(new Error(`${this.agentId} returned an error: ${record.error ?? line.slice(0, 300)}`));
+            } else {
+                pending.resolve(record.data);
+            }
+            return;
+        }
+
+        const run = this.activeRun;
+        if (!run) return;
+
+        // 応答本文のストリーミング (思考チャンクは含めない)
+        if (record.type === 'message_update' && record.assistantMessageEvent?.type === 'text_delta') {
+            run.text += record.assistantMessageEvent.delta ?? '';
+            return;
+        }
+
+        // 確定したアシスタントメッセージで本文を置き換える (再試行時は最後のメッセージを採用する)
+        if (record.type === 'message_end' && record.message?.role === 'assistant') {
+            const stopReason = record.message.stopReason;
+            if (stopReason === 'error' || stopReason === 'aborted') {
+                run.error = record.message.errorMessage ?? `assistant message ended with ${stopReason}`;
+                run.text = '';
+            } else {
+                run.error = null;
+                run.text = extractPiAssistantText(record.message.content);
+            }
+            return;
+        }
+
+        // pi が自動で継続する処理 (再試行等) をすべて終えた時点で応答を確定する
+        if (record.type === 'agent_settled') {
+            this.activeRun = null;
+            if (run.error && !run.text) {
+                run.reject(new Error(`${this.agentId} returned an error: ${run.error}`));
+            } else {
+                run.resolve(run.text);
+            }
+        }
+    }
+
+    // プロセス終了時の処理。スロット自体は維持し、次の依頼で起動し直す
+    private handleExit(child: ChildProcess, error: Error): void {
+        if (this.child !== child) {
+            return;
+        }
+        this.child = null;
+        this.ready = null;
+        this.rejectAll(error);
+    }
+
+    private rejectAll(error: Error): void {
+        const pendings = [...this.pendingById.values()];
+        this.pendingById.clear();
+        for (const pending of pendings) {
+            pending.reject(error);
+        }
+        const run = this.activeRun;
+        this.activeRun = null;
+        run?.reject(error);
+    }
+
+    // コンテキスト肥大防止のため、利用回数超過時はプロセスのみ作り直す
+    private async recycleProcess(): Promise<void> {
+        if (this.child) {
+            const child = this.child;
+            this.child = null;
+            killProcessTree(child);
+        }
+        this.ready = null;
+        await this.warmUp();
+    }
+
+    run(request: TranslationRequest): Promise<string> {
+        return runTranslationAttempts(request, this.modelName ?? '', messages =>
+            this.dispatch(flattenChatMessages(messages))
+        );
+    }
+
+    private async dispatch(prompt: string): Promise<string> {
+        if (this.disposed) {
+            throw new Error('Worker is already disposed');
+        }
+        if (this.activeRun) {
+            throw new Error('Worker is busy');
+        }
+        const execution = (async () => {
+            await this.warmUp();
+            // イベントの取りこぼしを防ぐため、prompt 送信前に受け口を用意する
+            const settled = new Promise<string>((resolve, reject) => {
+                this.activeRun = { text: '', error: null, resolve, reject };
+            });
+            // 受け口が使われずに終わった場合の未処理 rejection を防ぐ
+            settled.catch(() => {});
+            let response: { disposition?: string } | undefined;
+            try {
+                response = (await this.request('prompt', { message: prompt })) as { disposition?: string } | undefined;
+            } catch (error) {
+                this.activeRun = null;
+                throw error;
+            }
+            // 拡張コマンド等が処理した場合は実行が始まらないため、空応答として扱う
+            if (response?.disposition === 'handled') {
+                this.activeRun = null;
+                return '';
+            }
+            const text = await settled;
+            this.useCount += 1;
+            if (this.useCount >= this.maxUses) {
+                await this.recycleProcess();
+            }
+            return text;
+        })();
+
+        // 実行中の受け口はプロセス終了 (handleExit) で reject される
+        return withTimeout(execution, () => {
+            this.ready = null;
+            if (this.child) {
+                killProcessTree(this.child);
+            }
+        });
+    }
+
+    dispose(): void {
+        this.disposed = true;
+        this.rejectAll(new Error('Worker disposed'));
+        if (this.child) {
+            const child = this.child;
+            this.child = null;
+            killProcessTree(child);
+        }
+        this.ready = null;
+    }
+}
+
 export function createTranslationWorker(
     agentId: AgentCliId,
     resolvedPath: string,
     index: number,
     maxUses: number,
-    modelName: string | null
+    modelName: string | null,
+    ollamaHost: string | null = null
 ): TranslationWorker {
     switch (agentId) {
         case 'claude-code':
@@ -875,7 +1202,9 @@ export function createTranslationWorker(
         case 'grok':
         case 'opencode':
         case 'opencode-ollama':
-            return new AcpWorker(index, agentId, resolvedPath, maxUses, modelName);
+            return new AcpWorker(index, agentId, resolvedPath, maxUses, modelName, ollamaHost);
+        case 'pi-ollama':
+            return new PiRpcWorker(index, agentId, resolvedPath, maxUses, modelName, ollamaHost);
         default:
             throw new Error(`Unsupported agent: ${agentId}`);
     }
