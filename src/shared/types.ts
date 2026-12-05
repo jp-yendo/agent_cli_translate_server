@@ -31,7 +31,7 @@ export type EngineId = AgentCliId | ApiProviderId;
 export type AgentCliAvailability = {
     id: AgentCliId;
     displayName: string;
-    // 画面表示用の起動コマンド (例: "claude", "ollama launch pi")
+    // 画面でエージェントを識別するためのコマンド表記 (例: "claude", "ollama / pi")
     command: string;
     packageName: string;
     // コマンドが実行可能として検出されたか

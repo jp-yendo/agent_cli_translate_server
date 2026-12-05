@@ -66,9 +66,9 @@ export function getAgentCliDefinition(id: AgentCliId): AgentCliDefinition {
     return def;
 }
 
-// 画面表示用の起動コマンド (例: "claude", "ollama launch pi")
-export function formatAgentLaunchCommand(def: AgentCliDefinition): string {
-    return def.ollamaIntegration ? `${def.command} launch ${def.ollamaIntegration}` : def.command;
+// 画面でエージェントを識別するためのコマンド表記 (例: "claude", "ollama / pi")
+export function formatAgentCommandLabel(def: AgentCliDefinition): string {
+    return def.ollamaIntegration ? `${def.command} / ${def.ollamaIntegration}` : def.command;
 }
 
 // ollama launch の連携先 (Ollama 経由で起動しない Agent CLI では例外)
