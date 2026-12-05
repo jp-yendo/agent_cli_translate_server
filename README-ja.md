@@ -34,7 +34,8 @@ Agent CLI Translate Server は、[XUnity.AutoTranslator](https://github.com/bbep
 各 Agent CLI は事前にインストールし、それぞれの手順でログイン (認証) を済ませておいてください。
 opencode と OpenCode (Ollama) は opencode v2 (`@opencode/cli`) が必要です。
 OpenCode (Ollama) では Ollama と opencode の両方を事前にインストールし、開始前に Agent 個別設定へ Ollama モデル名を保存してください。
-pi (Ollama) では Ollama (と Node.js) が必要です (pi が未インストールの場合は Ollama がインストールします)。開始前に Agent 個別設定へ Ollama モデル名を保存してください。
+pi (Ollama) では Ollama と pi 0.99.0 以降 (`@earendil-works/pi-coding-agent`) が必要です。開始前に Agent 個別設定へ Ollama モデル名を保存してください。
+OpenCode (Ollama) と pi (Ollama) では、Ollama モデルの取得 (`ollama pull <model>`) と Agent CLI のインストールを事前に済ませてください。サーバー開始時にダウンロードすると起動の待ち時間を超えることがあります。
 
 ### 対応 API プロバイダー
 

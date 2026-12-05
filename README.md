@@ -34,7 +34,8 @@ The communication protocol follows the CustomTranslate endpoint specification of
 Install each agent CLI beforehand and complete its login (authentication) procedure.
 opencode and OpenCode (Ollama) require opencode v2 (`@opencode/cli`).
 OpenCode (Ollama) requires both Ollama and opencode. Set the Ollama model name in its agent settings before starting it.
-pi (Ollama) requires Ollama (and Node.js; Ollama installs pi if it is missing). Set the Ollama model name in its agent settings before starting it.
+pi (Ollama) requires Ollama and pi 0.99.0 or later (`@earendil-works/pi-coding-agent`). Set the Ollama model name in its agent settings before starting it.
+For OpenCode (Ollama) and pi (Ollama), pull the Ollama model (`ollama pull <model>`) and install the agent CLI beforehand; downloading them while the server starts can exceed the startup time limit.
 
 ### Supported API providers
 

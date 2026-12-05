@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- pi (Ollama) is now supported: pi runs through `ollama launch pi` with the Ollama model set in its agent settings.
+- pi (Ollama) is now supported: pi runs through `ollama launch pi` with the Ollama model set in its agent settings (requires pi 0.99.0 or later).
 
 ### Changed
 
