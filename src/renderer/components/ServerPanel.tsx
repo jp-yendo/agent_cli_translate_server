@@ -25,6 +25,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import { useTranslation } from 'react-i18next';
+import { getAgentCliDefinition } from '@shared/agent-catalog';
 import { API_PROVIDER_DEFINITIONS, type ApiProviderDefinition } from '@shared/api-provider-catalog';
 import type { AgentCliAvailability } from '@shared/types';
 import type { AgentCliConfig } from '@shared/models/agent-cli-config';
@@ -48,7 +49,7 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
     const stopServer = useAppStore(state => state.stopServer);
 
     const savedConfig = settings?.agents[agent.id];
-    const requiresModel = agent.id === 'opencode-ollama';
+    const requiresModel = getAgentCliDefinition(agent.id).requiresModel;
 
     const [draft, setDraft] = React.useState<AgentCliConfig | null>(null);
     const [busy, setBusy] = React.useState(false);

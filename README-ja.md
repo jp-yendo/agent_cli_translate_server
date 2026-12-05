@@ -27,11 +27,14 @@ Agent CLI Translate Server は、[XUnity.AutoTranslator](https://github.com/bbep
 | Claude Code | `claude` | `@anthropic-ai/claude-code` | 5 |
 | Codex CLI | `codex` | `@openai/codex` | 5 |
 | Grok CLI | `grok` | `@xai-official/grok` | 5 |
-| opencode | `opencode` | `opencode-ai` | 1 |
+| opencode | `opencode` | `@opencode/cli` | 1 |
 | OpenCode (Ollama) | `ollama launch opencode --model <model>` | Ollama + opencode | 1 |
+| pi (Ollama) | `ollama launch pi --model <model>` | Ollama + pi | 1 |
 
 各 Agent CLI は事前にインストールし、それぞれの手順でログイン (認証) を済ませておいてください。
-OpenCode (Ollama) では Ollama と OpenCode の両方をインストールし、開始前に Agent 個別設定へ Ollama モデル名を保存してください。
+opencode と OpenCode (Ollama) は opencode v2 (`@opencode/cli`) が必要です。
+OpenCode (Ollama) では Ollama と opencode の両方を事前にインストールし、開始前に Agent 個別設定へ Ollama モデル名を保存してください。
+pi (Ollama) では Ollama (と Node.js) が必要です (pi が未インストールの場合は Ollama がインストールします)。開始前に Agent 個別設定へ Ollama モデル名を保存してください。
 
 ### 対応 API プロバイダー
 

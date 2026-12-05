@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- pi (Ollama) is now supported: pi runs through `ollama launch pi` with the Ollama model set in its agent settings.
+
+### Changed
+
+- opencode and OpenCode (Ollama) now require opencode v2 (`@opencode/cli`).
+
 ## [v0.2.0] - 2026-07-14
 
 ### Added

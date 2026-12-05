@@ -6,7 +6,7 @@ export type AgentCliConfig = {
     maxConcurrency: number;
     // 1プロセスを再作成するまでの最大利用回数
     maxUses: number;
-    // Agent CLI へ明示的に渡すモデル名。不要な Agent では null
+    // Agent CLI へ明示的に渡すモデル名 (Ollama 経由の Agent CLI で使用)。不要な Agent では null
     modelName: string | null;
 };
 
@@ -17,6 +17,7 @@ export const DEFAULT_MAX_CONCURRENCY: Record<AgentCliId, number> = {
     grok: 5,
     opencode: 1,
     'opencode-ollama': 1,
+    'pi-ollama': 1,
 };
 
 export const DEFAULT_MAX_USES = 50;

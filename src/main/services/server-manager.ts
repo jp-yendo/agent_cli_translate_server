@@ -94,8 +94,8 @@ async function buildPoolOptions(engineId: EngineId): Promise<{
         throw new Error(`Agent CLI command not found: ${definition.command}`);
     }
     const agentConfig = settings.agents[engineId];
-    if (engineId === 'opencode-ollama' && !agentConfig.modelName?.trim()) {
-        throw new Error('An Ollama model name is required for OpenCode (Ollama)');
+    if (definition.requiresModel && !agentConfig.modelName?.trim()) {
+        throw new Error(`An Ollama model name is required for ${definition.displayName}`);
     }
     const resolvedPath = availability.resolvedPath;
     return {
