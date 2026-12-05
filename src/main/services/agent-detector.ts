@@ -1,6 +1,6 @@
 import { execFile } from 'child_process';
 import fs from 'fs';
-import { AGENT_CLI_DEFINITIONS } from '../../shared/agent-catalog';
+import { AGENT_CLI_DEFINITIONS, formatAgentLaunchCommand } from '../../shared/agent-catalog';
 import type { AgentCliAvailability } from '../../shared/types';
 
 // PATH 上から Agent CLI コマンドを検出する
@@ -81,7 +81,7 @@ export async function detectAgents(): Promise<AgentCliAvailability[]> {
             const availability: AgentCliAvailability = {
                 id: def.id,
                 displayName: def.displayName,
-                command: def.command,
+                command: formatAgentLaunchCommand(def),
                 packageName: def.packageName,
                 available: resolvedPath !== null,
             };

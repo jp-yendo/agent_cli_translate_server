@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - OpenCode (Ollama) now requires opencode v2 (`@opencode/cli`).
 - The model for OpenCode (Ollama) and pi (Ollama) is now chosen from the model list of the Ollama configured under "API connection" instead of typed in, and that Ollama is the one they connect to.
+- The Server screen shows the actual launch command for OpenCode (Ollama) and pi (Ollama) (`ollama launch opencode` / `ollama launch pi`) instead of just `ollama`.
 - Starting OpenCode (Ollama) or pi (Ollama) now checks that the selected model is available in Ollama, and shows why it cannot start otherwise.
 
 ## [v0.2.0] - 2026-07-14

@@ -6,8 +6,10 @@ export type AgentCliDefinition = {
     id: AgentCliId;
     // 画面表示名
     displayName: string;
-    // 実行コマンド名
+    // 実行コマンド名 (PATH 検出と起動に使う実行ファイル)
     command: string;
+    // ollama launch で起動する連携先 (ollama launch <連携先>)。Ollama 経由で起動する Agent CLI のみ指定する
+    ollamaIntegration?: string;
     // 提供パッケージ等の補足
     packageName: string;
     // 開始前にモデル名 (Ollama モデル名) の保存が必要か
@@ -40,6 +42,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         id: 'opencode-ollama',
         displayName: 'OpenCode (Ollama)',
         command: 'ollama',
+        ollamaIntegration: 'opencode',
         packageName: 'Ollama + opencode',
         requiresModel: true,
     },
@@ -47,6 +50,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         id: 'pi-ollama',
         displayName: 'pi (Ollama)',
         command: 'ollama',
+        ollamaIntegration: 'pi',
         packageName: 'Ollama + pi',
         requiresModel: true,
     },
@@ -60,4 +64,18 @@ export function getAgentCliDefinition(id: AgentCliId): AgentCliDefinition {
         throw new Error(`Unknown agent CLI id: ${id}`);
     }
     return def;
+}
+
+// 画面表示用の起動コマンド (例: "claude", "ollama launch pi")
+export function formatAgentLaunchCommand(def: AgentCliDefinition): string {
+    return def.ollamaIntegration ? `${def.command} launch ${def.ollamaIntegration}` : def.command;
+}
+
+// ollama launch の連携先 (Ollama 経由で起動しない Agent CLI では例外)
+export function getOllamaIntegration(id: AgentCliId): string {
+    const integration = getAgentCliDefinition(id).ollamaIntegration;
+    if (!integration) {
+        throw new Error(`Agent CLI is not launched through Ollama: ${id}`);
+    }
+    return integration;
 }

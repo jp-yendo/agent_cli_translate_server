@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
 import { AGENT_EXECUTION_TIMEOUT_MS, getAppRootDir } from '../../shared/constants';
-import type { AgentCliId } from '../../shared/agent-catalog';
+import { getOllamaIntegration, type AgentCliId } from '../../shared/agent-catalog';
 import { buildCliLaunchPlan } from '../utils/cli-spawn';
 import { flattenChatMessages, runTranslationAttempts, type TranslationRequest } from './prompt-builder';
 
@@ -680,7 +680,7 @@ class AcpWorker implements TranslationWorker {
         } else {
             if (!this.modelName) throw new Error('Ollama model name is required');
             // opencode acp は --cwd オプションを持たないため、作業ディレクトリはプロセスの cwd で指定する
-            args = ['launch', 'opencode', '--model', this.modelName, '--yes', '--', 'acp'];
+            args = ['launch', getOllamaIntegration(this.agentId), '--model', this.modelName, '--yes', '--', 'acp'];
         }
         const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
         const child = spawnCli(this.resolvedPath, args, env);
@@ -996,7 +996,15 @@ class PiRpcWorker implements TranslationWorker {
     private async startProcess(): Promise<void> {
         if (!this.modelName) throw new Error('Ollama model name is required');
         // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
-        const args = ['launch', 'pi', '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
+        const args = [
+            'launch',
+            getOllamaIntegration('pi-ollama'),
+            '--model',
+            this.modelName,
+            '--yes',
+            '--',
+            ...PI_RPC_ARGS,
+        ];
         const child = spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
         this.stdoutBuffer = '';
         this.stderrTail = '';
