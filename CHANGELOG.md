@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - An agent process could be left running when the server was stopped right after starting, or when an agent took too long to start (for example under heavy load) and hit the time limit.
+- With Claude Code, a translation could fail right after the agent process was replaced on reaching its usage limit.
 
 ## [v0.3.0] - 2026-12-06
 

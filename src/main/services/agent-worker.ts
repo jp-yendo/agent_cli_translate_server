@@ -547,11 +547,13 @@ class PersistentClaudeWorker implements TranslationWorker {
     }
 
     // プロセス終了時の処理。スロット自体は維持し、次の依頼で起動し直す
+    // 作り直し等で既に置き換えたプロセスの終了は、現在のプロセスの依頼に影響させない
     private handleExit(child: ChildProcess, error: Error): void {
-        if (this.child === child) {
-            this.child = null;
-            this.ready = null;
+        if (this.child !== child) {
+            return;
         }
+        this.child = null;
+        this.ready = null;
         if (this.pending) {
             const pending = this.pending;
             this.pending = null;
