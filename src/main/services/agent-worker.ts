@@ -27,7 +27,9 @@ export type { TranslationRequest } from './prompt-builder';
 //   (切り替えに失敗した場合はプロセスを作り直す)
 // - claude-code / codex / grok: プロセスを作り直す
 //
-// dispose 後に起動が完了した子プロセスは保持せずに終了させる
+// プロセスの起動は、ワーカーの破棄 (dispose)・タイムアウト・プロセスの作り直しで放棄される。
+// 各ワーカーは放棄のたびに起動の世代 (startGeneration) を進め、開始時から世代が変わった起動
+// (放棄された起動) の子プロセスは保持せずにプロセスツリーごと終了させ、以降の初期化も行わない
 //
 // ワーカー (スロット) の終了は保持期間の経過・サーバー停止・アプリ終了時のみ
 
@@ -104,14 +106,15 @@ async function spawnCli(resolvedPath: string, args: string[], extraEnv: NodeJS.P
     return child;
 }
 
-// ワーカーが dispose 済みの場合、起動した子プロセスを保持せずに終了させて起動を失敗させる
-// (dispose 済みのワーカーからは子プロセスを終了できず、取り残されるため)
-function discardIfDisposed(child: ChildProcess, disposed: boolean): void {
-    if (!disposed) return;
+// 起動が無効 (ワーカーが破棄済み、または起動が放棄済み) の場合、その起動の子プロセスを
+// プロセスツリーごと終了させ、例外で起動を中断する
+// (無効になった起動の子プロセスはワーカーが終了させる対象から外れ、取り残されるため)
+function discardIfStale(child: ChildProcess, disposed: boolean, abandoned: boolean): void {
+    if (!disposed && !abandoned) return;
     // 起動失敗等の error イベントでメインプロセスが落ちないよう、受け口を付けてから終了させる
     child.on('error', () => {});
     killProcessTree(child);
-    throw new Error('Worker is already disposed');
+    throw new Error(disposed ? 'Worker is already disposed' : 'Agent process start was abandoned');
 }
 
 function waitForSpawn(child: ChildProcess): Promise<void> {
@@ -147,6 +150,8 @@ type RpcPending = {
 // Codex app-server の常駐プロセスを維持し、同一スレッドへ複数の翻訳依頼を送る
 class PersistentCodexWorker implements TranslationWorker {
     private disposed = false;
+    // プロセス起動の世代 (起動を放棄するたびに進め、開始時から変わった起動を中断させる)
+    private startGeneration = 0;
     private child: ChildProcess | null = null;
     private stdoutBuffer = '';
     private stderrTail = '';
@@ -191,14 +196,19 @@ class PersistentCodexWorker implements TranslationWorker {
         const ready = this.ready ?? this.startSession();
         this.ready = ready;
         try {
-            await withTimeout(ready, () => {
-                this.ready = null;
-                if (this.child) killProcessTree(this.child);
-            });
+            await withTimeout(ready, () => this.abandonStart());
         } catch (error) {
             if (this.ready === ready) this.ready = null;
             throw error;
         }
+    }
+
+    // 進行中の起動と現在のプロセスを放棄する
+    // 終了させたプロセスは参照を残し、待機中の要求の後始末をプロセスの終了イベントに委ねる
+    private abandonStart(): void {
+        this.startGeneration += 1;
+        this.ready = null;
+        if (this.child) killProcessTree(this.child);
     }
 
     private send(payload: Record<string, unknown>): void {
@@ -222,8 +232,9 @@ class PersistentCodexWorker implements TranslationWorker {
     }
 
     private async startSession(): Promise<string> {
+        const generation = this.startGeneration;
         const child = await spawnCli(this.resolvedPath, ['app-server', '--stdio']);
-        discardIfDisposed(child, this.disposed);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -241,6 +252,7 @@ class PersistentCodexWorker implements TranslationWorker {
         this.child = child;
         this.processStartedAtValue = Date.now();
         await waitForSpawn(child);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
         await this.request('initialize', {
             clientInfo: {
                 name: 'agent_cli_translate_server',
@@ -248,6 +260,7 @@ class PersistentCodexWorker implements TranslationWorker {
                 version: '0.1.0',
             },
         });
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
         this.send({ method: 'initialized' });
         const response = (await this.request('thread/start', {
             cwd: getWorkerCwd(),
@@ -350,6 +363,8 @@ class PersistentCodexWorker implements TranslationWorker {
     }
 
     private async recycleProcess(): Promise<void> {
+        // 進行中の起動があれば、新しいプロセスと競合しないよう放棄する
+        this.startGeneration += 1;
         if (this.child) {
             const child = this.child;
             this.child = null;
@@ -393,10 +408,7 @@ class PersistentCodexWorker implements TranslationWorker {
             }
         })();
 
-        return withTimeout(execution, () => {
-            this.ready = null;
-            if (this.child) killProcessTree(this.child);
-        });
+        return withTimeout(execution, () => this.abandonStart());
     }
 
     dispose(): void {
@@ -410,9 +422,8 @@ class PersistentCodexWorker implements TranslationWorker {
             this.pendingTurn = null;
             pending.reject(error);
         }
-        if (this.child) killProcessTree(this.child);
+        this.abandonStart();
         this.child = null;
-        this.ready = null;
     }
 }
 
@@ -420,6 +431,8 @@ class PersistentCodexWorker implements TranslationWorker {
 // stream-json の入出力で1プロセスに複数の翻訳依頼を処理させる
 class PersistentClaudeWorker implements TranslationWorker {
     private disposed = false;
+    // プロセス起動の世代 (起動を放棄するたびに進め、開始時から変わった起動を中断させる)
+    private startGeneration = 0;
     private child: ChildProcess | null = null;
     private ready: Promise<ChildProcess> | null = null;
     private processStartedAtValue = 0;
@@ -458,20 +471,26 @@ class PersistentClaudeWorker implements TranslationWorker {
         const ready = this.ready ?? this.startProcess();
         this.ready = ready;
         try {
-            await withTimeout(ready, () => {
-                this.ready = null;
-                if (this.child) killProcessTree(this.child);
-            });
+            await withTimeout(ready, () => this.abandonStart());
         } catch (error) {
             if (this.ready === ready) this.ready = null;
             throw error;
         }
     }
 
+    // 進行中の起動と現在のプロセスを放棄する
+    // 終了させたプロセスは参照を残し、待機中の依頼の後始末をプロセスの終了イベントに委ねる
+    private abandonStart(): void {
+        this.startGeneration += 1;
+        this.ready = null;
+        if (this.child) killProcessTree(this.child);
+    }
+
     private async startProcess(): Promise<ChildProcess> {
+        const generation = this.startGeneration;
         const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
         const child = await spawnCli(this.resolvedPath, args);
-        discardIfDisposed(child, this.disposed);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -490,7 +509,9 @@ class PersistentClaudeWorker implements TranslationWorker {
         );
         this.child = child;
         this.processStartedAtValue = Date.now();
-        return waitForSpawn(child).then(() => child);
+        await waitForSpawn(child);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
+        return child;
     }
 
     private handleStdout(chunk: string): void {
@@ -540,6 +561,8 @@ class PersistentClaudeWorker implements TranslationWorker {
 
     // コンテキスト肥大防止のため、利用回数超過時はプロセスのみ作り直す
     private async recycleProcess(): Promise<void> {
+        // 進行中の起動があれば、新しいプロセスと競合しないよう放棄する
+        this.startGeneration += 1;
         if (this.child) {
             const child = this.child;
             this.child = null;
@@ -584,12 +607,7 @@ class PersistentClaudeWorker implements TranslationWorker {
             return response;
         })();
 
-        return withTimeout(execution, () => {
-            this.ready = null;
-            if (this.child) {
-                killProcessTree(this.child);
-            }
-        });
+        return withTimeout(execution, () => this.abandonStart());
     }
 
     dispose(): void {
@@ -599,17 +617,13 @@ class PersistentClaudeWorker implements TranslationWorker {
             this.pending = null;
             pending.reject(new Error('Worker disposed'));
         }
-        if (this.child) {
-            const child = this.child;
-            this.child = null;
-            this.ready = null;
-            try {
-                child.stdin?.end();
-            } catch {
-                // 無視: プロセスが既に終了している場合がある
-            }
-            killProcessTree(child);
+        try {
+            this.child?.stdin?.end();
+        } catch {
+            // 無視: プロセスが既に終了している場合がある
         }
+        this.abandonStart();
+        this.child = null;
     }
 }
 
@@ -642,6 +656,8 @@ const OPENCODE_LAUNCH_ENV: NodeJS.ProcessEnv = {
 // ACP (Agent Client Protocol) の stdio モードで JSON-RPC により対話する
 class AcpWorker implements TranslationWorker {
     private disposed = false;
+    // プロセス起動の世代 (起動を放棄するたびに進め、開始時から変わった起動を中断させる)
+    private startGeneration = 0;
     private child: ChildProcess | null = null;
     private stdoutBuffer = '';
     private stderrTail = '';
@@ -691,14 +707,19 @@ class AcpWorker implements TranslationWorker {
         const ready = this.ready ?? this.startSession();
         this.ready = ready;
         try {
-            await withTimeout(ready, () => {
-                this.ready = null;
-                if (this.child) killProcessTree(this.child);
-            });
+            await withTimeout(ready, () => this.abandonStart());
         } catch (error) {
             if (this.ready === ready) this.ready = null;
             throw error;
         }
+    }
+
+    // 進行中の起動と現在のプロセスを放棄する
+    // 終了させたプロセスは参照を残し、待機中の要求とセッションの後始末をプロセスの終了イベントに委ねる
+    private abandonStart(): void {
+        this.startGeneration += 1;
+        this.ready = null;
+        if (this.child) killProcessTree(this.child);
     }
 
     private send(payload: Record<string, unknown>): void {
@@ -723,6 +744,7 @@ class AcpWorker implements TranslationWorker {
 
     // プロセスを起動し、ACP の初期化とセッション作成を行う
     private async startSession(): Promise<void> {
+        const generation = this.startGeneration;
         let args: string[];
         if (this.agentId === 'grok') {
             args = ['agent', 'stdio'];
@@ -736,7 +758,7 @@ class AcpWorker implements TranslationWorker {
         const env =
             this.agentId === 'opencode-ollama' ? { ...ollamaLaunchEnv(this.ollamaHost), ...OPENCODE_LAUNCH_ENV } : {};
         const child = await spawnCli(this.resolvedPath, args, env);
-        discardIfDisposed(child, this.disposed);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.sessionId = null;
@@ -755,12 +777,16 @@ class AcpWorker implements TranslationWorker {
         this.child = child;
         this.processStartedAtValue = Date.now();
         await waitForSpawn(child);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
 
         await this.request('initialize', {
             protocolVersion: 1,
             clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
         });
-        this.sessionId = await this.createSession();
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
+        const sessionId = await this.createSession();
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
+        this.sessionId = sessionId;
     }
 
     // 起動中のプロセスに会話履歴を持たない新しいセッションを作成し、その ID を返す
@@ -857,6 +883,8 @@ class AcpWorker implements TranslationWorker {
 
     // プロセスのみ作り直し、新しいプロセスの起動完了を待つ (スロットは維持する)
     private async recycleProcess(): Promise<void> {
+        // 進行中の起動があれば、新しいプロセスと競合しないよう放棄する
+        this.startGeneration += 1;
         if (this.child) {
             const child = this.child;
             this.child = null;
@@ -923,12 +951,7 @@ class AcpWorker implements TranslationWorker {
             }
         })();
 
-        return withTimeout(execution, () => {
-            this.ready = null;
-            if (this.child) {
-                killProcessTree(this.child);
-            }
-        });
+        return withTimeout(execution, () => this.abandonStart());
     }
 
     dispose(): void {
@@ -939,12 +962,8 @@ class AcpWorker implements TranslationWorker {
         for (const pending of pendings) {
             pending.reject(error);
         }
-        if (this.child) {
-            const child = this.child;
-            this.child = null;
-            killProcessTree(child);
-        }
-        this.ready = null;
+        this.abandonStart();
+        this.child = null;
         this.sessionId = null;
     }
 }
@@ -996,6 +1015,8 @@ function extractPiAssistantText(content: unknown): string {
 // RPC モード (JSONL over stdio) で、コマンドへの response と実行イベントを受け取る
 class PiRpcWorker implements TranslationWorker {
     private disposed = false;
+    // プロセス起動の世代 (起動を放棄するたびに進め、開始時から変わった起動を中断させる)
+    private startGeneration = 0;
     private child: ChildProcess | null = null;
     private stdoutBuffer = '';
     private stderrTail = '';
@@ -1048,14 +1069,19 @@ class PiRpcWorker implements TranslationWorker {
         const ready = this.ready ?? this.startProcess();
         this.ready = ready;
         try {
-            await withTimeout(ready, () => {
-                this.ready = null;
-                if (this.child) killProcessTree(this.child);
-            });
+            await withTimeout(ready, () => this.abandonStart());
         } catch (error) {
             if (this.ready === ready) this.ready = null;
             throw error;
         }
+    }
+
+    // 進行中の起動と現在のプロセスを放棄する
+    // 終了させたプロセスは参照を残し、待機中の要求と実行中のプロンプトの後始末をプロセスの終了イベントに委ねる
+    private abandonStart(): void {
+        this.startGeneration += 1;
+        this.ready = null;
+        if (this.child) killProcessTree(this.child);
     }
 
     private send(payload: Record<string, unknown>): void {
@@ -1080,13 +1106,14 @@ class PiRpcWorker implements TranslationWorker {
 
     // プロセスを起動し、get_state の成功とモデル選択済みであることを起動完了条件とする
     private async startProcess(): Promise<void> {
+        const generation = this.startGeneration;
         if (!this.modelName) throw new Error('Ollama model name is required');
         const integration = getOllamaIntegration(this.agentId);
         await ensureOllamaIntegrationInstalled(integration);
         // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
         const args = ['launch', integration, '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
         const child = await spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
-        discardIfDisposed(child, this.disposed);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -1104,6 +1131,7 @@ class PiRpcWorker implements TranslationWorker {
         this.child = child;
         this.processStartedAtValue = Date.now();
         await waitForSpawn(child);
+        discardIfStale(child, this.disposed, generation !== this.startGeneration);
 
         const state = (await this.request('get_state')) as { model?: unknown } | undefined;
         if (!state?.model) {
@@ -1202,6 +1230,8 @@ class PiRpcWorker implements TranslationWorker {
 
     // プロセスのみ作り直し、新しいプロセスの起動完了を待つ (スロットは維持する)
     private async recycleProcess(): Promise<void> {
+        // 進行中の起動があれば、新しいプロセスと競合しないよう放棄する
+        this.startGeneration += 1;
         if (this.child) {
             const child = this.child;
             this.child = null;
@@ -1271,23 +1301,14 @@ class PiRpcWorker implements TranslationWorker {
         })();
 
         // 実行中の受け口はプロセス終了 (handleExit) で reject される
-        return withTimeout(execution, () => {
-            this.ready = null;
-            if (this.child) {
-                killProcessTree(this.child);
-            }
-        });
+        return withTimeout(execution, () => this.abandonStart());
     }
 
     dispose(): void {
         this.disposed = true;
         this.rejectAll(new Error('Worker disposed'));
-        if (this.child) {
-            const child = this.child;
-            this.child = null;
-            killProcessTree(child);
-        }
-        this.ready = null;
+        this.abandonStart();
+        this.child = null;
     }
 }
 
