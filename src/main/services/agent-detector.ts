@@ -2,12 +2,15 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import { AGENT_CLI_DEFINITIONS, formatAgentCommandLabel, getRequiredCommands } from '../../shared/agent-catalog';
 import type { AgentCliAvailability } from '../../shared/types';
+import { cliEnvironment } from '../utils/cli-environment';
 
 // PATH 上から Agent CLI コマンドを検出する
+// 検出には CLI の起動と同じ環境 (cliEnvironment) を使う
 
 // Volta のシム (.cmd) は "volta run <cmd>" を呼ぶだけで実体を特定できないため、
 // "volta which" でインストール実体のパスへ解決する
-function resolveVoltaShim(command: string, resolvedPath: string): Promise<string> {
+async function resolveVoltaShim(command: string, resolvedPath: string): Promise<string> {
+    const env = await cliEnvironment();
     return new Promise(resolve => {
         let content = '';
         try {
@@ -20,7 +23,7 @@ function resolveVoltaShim(command: string, resolvedPath: string): Promise<string
             resolve(resolvedPath);
             return;
         }
-        execFile('volta', ['which', command], { windowsHide: true }, (error, stdout) => {
+        execFile('volta', ['which', command], { windowsHide: true, env }, (error, stdout) => {
             if (error) {
                 resolve(resolvedPath);
                 return;
@@ -40,11 +43,12 @@ function resolveVoltaShim(command: string, resolvedPath: string): Promise<string
     });
 }
 
-export function lookupCommand(command: string): Promise<string | null> {
+export async function lookupCommand(command: string): Promise<string | null> {
+    const env = await cliEnvironment();
     return new Promise(resolve => {
         const isWindows = process.platform === 'win32';
         const finder = isWindows ? 'where' : 'which';
-        execFile(finder, [command], { windowsHide: true }, (error, stdout) => {
+        execFile(finder, [command], { windowsHide: true, env }, (error, stdout) => {
             if (error) {
                 resolve(null);
                 return;

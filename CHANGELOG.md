@@ -11,20 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- pi (Ollama) is now supported: pi runs through `ollama launch pi` with the Ollama model set in its agent settings (requires pi 0.99.0 or later).
+- You can now translate with pi through Ollama (pi 0.99.0 or later).
 
 ### Changed
 
-- OpenCode (Ollama) now requires opencode v2 (`@opencode/cli`).
-- The model for OpenCode (Ollama) and pi (Ollama) is now chosen from the model list of the Ollama configured under "API connection" instead of typed in, and that Ollama is the one they connect to.
-- The Server screen labels OpenCode (Ollama) and pi (Ollama) as `ollama / opencode` and `ollama / pi` instead of just `ollama`, so the two can be told apart.
-- OpenCode (Ollama) and pi (Ollama) are listed only when opencode or pi itself is installed, not just Ollama, and the app never lets Ollama install them automatically.
-- Starting OpenCode (Ollama) or pi (Ollama) now checks that the selected model is available in Ollama, and shows why it cannot start otherwise.
+- OpenCode (Ollama) now requires OpenCode 2.
+- For OpenCode (Ollama) and pi (Ollama), you now pick the model from the models available in your Ollama instead of typing its name. They use the Ollama set under "API connection".
+- OpenCode (Ollama) and pi (Ollama) are now labeled "ollama / opencode" and "ollama / pi" so you can tell them apart.
+- OpenCode (Ollama) and pi (Ollama) appear only when OpenCode or pi is installed, and the app no longer installs them for you. Install them yourself beforehand.
+- If the selected model is not available in Ollama, the server does not start and tells you why.
 - macOS 13 or later is now required.
 
 ### Fixed
 
-- If the app's window content crashed, the app could keep using CPU writing errors endlessly and fail to quit. It now stays responsive and quits normally.
+- On Windows, installed agent CLIs could be missing from the list when the app was opened from the Start menu or a shortcut.
+- After the app's window crashed, the app could keep using CPU and fail to quit.
 
 ## [v0.2.0] - 2026-07-14
 

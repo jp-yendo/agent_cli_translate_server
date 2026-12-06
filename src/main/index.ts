@@ -2,6 +2,7 @@ import path from 'path';
 import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron';
 import { setupConsoleBridge, setMainWindow } from './utils/console-bridge';
 import { registerIpcHandlers } from './ipc/index';
+import { loadWindowsRegistryPath } from './utils/windows-registry-path';
 import { initializeUpdater, scheduleStartupCheck, isInstallingUpdate } from './services/updater';
 import { emergencyShutdownSync, isServerRunning, shutdownOnAppQuit } from './services/server-manager';
 import { loadSettings, saveUiSettings } from './services/settings-store';
@@ -63,6 +64,9 @@ function createWindow() {
 app.whenReady().then(async () => {
     // コンソールブリッジをセットアップしてメインプロセスのログをDevToolsに送信
     setupConsoleBridge();
+
+    // Agent CLI の検出と起動に使うレジストリの Path の読み込みを始める (Windows のみ。読み込みは起動時の 1 回だけ)
+    loadWindowsRegistryPath();
 
     // electron-updater のイベントを登録 (本番ビルド時のみ動作)
     initializeUpdater();

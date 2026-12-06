@@ -26,7 +26,7 @@ export type CliLaunchPlan = {
 // PATH 上の node.exe (キャッシュ)。undefined は未探索、null は見つからなかったことを表す
 let cachedNodePath: string | null | undefined;
 
-function findNodeExecutable(shimDir: string | null): string | null {
+function findNodeExecutable(shimDir: string | null, env: NodeJS.ProcessEnv): string | null {
     // npm のグローバルインストールではシムと同じディレクトリに node.exe が置かれている
     if (shimDir) {
         const local = path.join(shimDir, 'node.exe');
@@ -36,7 +36,7 @@ function findNodeExecutable(shimDir: string | null): string | null {
     }
     if (cachedNodePath === undefined) {
         try {
-            const output = execFileSync('where', ['node'], { encoding: 'utf-8', windowsHide: true });
+            const output = execFileSync('where', ['node'], { encoding: 'utf-8', windowsHide: true, env });
             cachedNodePath =
                 output
                     .split(/\r?\n/)
@@ -56,7 +56,7 @@ function buildNodeLaunchPlan(
     env: NodeJS.ProcessEnv,
     shimDir: string | null
 ): CliLaunchPlan {
-    const nodePath = findNodeExecutable(shimDir);
+    const nodePath = findNodeExecutable(shimDir, env);
     if (nodePath) {
         return { file: nodePath, args: [scriptPath, ...args], env, useShell: false };
     }
@@ -89,8 +89,9 @@ function resolveCmdShimTarget(cmdPath: string): string | null {
     return null;
 }
 
-export function buildCliLaunchPlan(resolvedPath: string, args: string[]): CliLaunchPlan {
-    const env: NodeJS.ProcessEnv = { ...process.env };
+// baseEnv は CLI に渡す環境変数で、node.exe の探索にも使う。起動計画は写しを持つ
+export function buildCliLaunchPlan(resolvedPath: string, args: string[], baseEnv: NodeJS.ProcessEnv): CliLaunchPlan {
+    const env: NodeJS.ProcessEnv = { ...baseEnv };
 
     if (process.platform !== 'win32') {
         return { file: resolvedPath, args, env, useShell: false };

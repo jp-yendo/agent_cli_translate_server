@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
 import { AGENT_EXECUTION_TIMEOUT_MS, getAppRootDir } from '../../shared/constants';
 import { getOllamaIntegration, type AgentCliId } from '../../shared/agent-catalog';
+import { cliEnvironment } from '../utils/cli-environment';
 import { buildCliLaunchPlan } from '../utils/cli-spawn';
 import { lookupCommand } from './agent-detector';
 import { flattenChatMessages, runTranslationAttempts, type TranslationRequest } from './prompt-builder';
@@ -77,8 +78,9 @@ function withTimeout<T>(promise: Promise<T>, onTimeout: () => void): Promise<T> 
     });
 }
 
-function spawnCli(resolvedPath: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
-    const plan = buildCliLaunchPlan(resolvedPath, args);
+// CLI を検出時と同じ環境 (cliEnvironment) に extraEnv を加えて起動する
+async function spawnCli(resolvedPath: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<ChildProcess> {
+    const plan = buildCliLaunchPlan(resolvedPath, args, await cliEnvironment());
     const child = spawn(plan.file, plan.args, {
         cwd: getWorkerCwd(),
         env: { ...plan.env, ...extraEnv },
@@ -202,7 +204,7 @@ class PersistentCodexWorker implements TranslationWorker {
     }
 
     private async startSession(): Promise<string> {
-        const child = spawnCli(this.resolvedPath, ['app-server', '--stdio']);
+        const child = await spawnCli(this.resolvedPath, ['app-server', '--stdio']);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -447,9 +449,9 @@ class PersistentClaudeWorker implements TranslationWorker {
         }
     }
 
-    private startProcess(): Promise<ChildProcess> {
+    private async startProcess(): Promise<ChildProcess> {
         const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
-        const child = spawnCli(this.resolvedPath, args);
+        const child = await spawnCli(this.resolvedPath, args);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -694,7 +696,7 @@ class AcpWorker implements TranslationWorker {
             args = ['launch', integration, '--model', this.modelName, '--yes', '--', 'acp'];
         }
         const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
-        const child = spawnCli(this.resolvedPath, args, env);
+        const child = await spawnCli(this.resolvedPath, args, env);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -1010,7 +1012,7 @@ class PiRpcWorker implements TranslationWorker {
         await ensureOllamaIntegrationInstalled(integration);
         // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
         const args = ['launch', integration, '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
-        const child = spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
+        const child = await spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
