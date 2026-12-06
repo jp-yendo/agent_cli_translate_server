@@ -15,7 +15,7 @@ The communication protocol follows the CustomTranslate endpoint specification of
 - HTTP API compliant with the CustomTranslate specification (`/translate`, `/health`)
 - Two kinds of translation engine: agent CLIs and API connections (Ollama / OpenAI-compatible / Anthropic-compatible). Only one can listen at a time
 - Automatic detection of supported agent CLIs and server start with the selected agent
-- Agent pool: starts and verifies at least one reusable agent process before listening, translates in parallel up to the configured concurrency, and queues excess requests. Processes are replaced after the configured lifetime or usage limit
+- Agent pool: starts and verifies at least one reusable agent process before listening, translates in parallel up to the configured concurrency, and queues excess requests. Processes are replaced after the configured lifetime or usage limit (on reaching the usage limit, pi (Ollama) and OpenCode (Ollama) instead start a fresh session in the same process)
 - Translation hint management: register a summary of the target app to get translations that fit the content
 - Activity log view (latest 200 entries with auto-scroll)
 - Preserves line breaks, whitespace and markup; filters dynamic values (e.g. FPS counters) and texts that need no translation
@@ -96,7 +96,7 @@ curl "http://localhost:4660/translate?from=en&to=ja&text=Hello"
 
 1. Start the app and review/save the settings in the "Common Settings" tab: listen address (default 127.0.0.1), port (default 4660), fallback languages, and agent process lifetime (default 300 seconds).
 2. Optionally register a summary of the target app in the "Translation Hints" tab.
-3. Optionally pick a translation hint from the selector at the top of the "Server" tab; it is shared by all engines and saved immediately. Then expand the accordion of the engine you want to use and save its settings. For an agent CLI, configure the concurrency and maximum process uses; for an API connection, configure the Base URL, API key, and model.
+3. Optionally pick a translation hint from the selector at the top of the "Server" tab; it is shared by all engines and saved immediately. Then expand the accordion of the engine you want to use and save its settings. For an agent CLI, configure the concurrency and maximum process uses (maximum session uses for OpenCode (Ollama) and pi (Ollama)); for an API connection, configure the Base URL, API key, and model.
 4. Press the "Start" button on the engine's header row to start the translation server (no other engine can be started while one is running).
 5. Check translation requests/results in the "Logs" tab.
 

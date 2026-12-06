@@ -19,6 +19,7 @@ export default {
         sectionApi: 'API 接続',
         maxConcurrency: '同時起動数',
         maxUses: 'プロセス最大利用回数',
+        maxSessionUses: 'セッション最大利用回数',
         ollamaModel: 'モデル',
         ollamaModelRequired: '一覧からモデルを選択して保存してください。',
         ollamaModelNotFound: 'モデル「{{model}}」は Ollama にありません。一覧から選択し直して保存してください。',

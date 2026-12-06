@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- pi (Ollama) and OpenCode (Ollama) restart their agent process less often: reaching the usage limit now starts a fresh conversation in the same process. For them, the setting is now labeled "Maximum session uses".
+- OpenCode (Ollama) no longer saves translation sessions to your OpenCode history.
+
+### Fixed
+
+- Stopping the server right after starting it could leave an agent process running.
+
 ## [v0.3.0] - 2026-12-06
 
 ### Added

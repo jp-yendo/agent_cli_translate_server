@@ -19,6 +19,7 @@ export default {
         sectionApi: 'API connection',
         maxConcurrency: 'Max concurrent agents',
         maxUses: 'Maximum process uses',
+        maxSessionUses: 'Maximum session uses',
         ollamaModel: 'Model',
         ollamaModelRequired: 'Select a model from the list and save the settings.',
         ollamaModelNotFound:

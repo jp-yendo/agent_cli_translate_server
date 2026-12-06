@@ -45,7 +45,7 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
     const listApiModels = useAppStore(state => state.listApiModels);
 
     const savedConfig = settings?.agents[agent.id];
-    const requiresModel = getAgentCliDefinition(agent.id).requiresModel;
+    const { requiresModel, resetsSessionOnMaxUses } = getAgentCliDefinition(agent.id);
 
     const [draft, setDraft] = React.useState<AgentCliConfig | null>(null);
     const [busy, setBusy] = React.useState(false);
@@ -192,7 +192,7 @@ function AgentAccordion({ agent }: AgentAccordionProps) {
                             sx={{ width: 180 }}
                         />
                         <TextField
-                            label={t('server.maxUses')}
+                            label={t(resetsSessionOnMaxUses ? 'server.maxSessionUses' : 'server.maxUses')}
                             type='number'
                             size='small'
                             value={draft.maxUses}

@@ -14,6 +14,9 @@ export type AgentCliDefinition = {
     packageName: string;
     // 開始前にモデル名 (Ollama モデル名) の保存が必要か
     requiresModel: boolean;
+    // 最大利用回数 (maxUses) への到達時に、プロセスを作り直さず同一プロセスで新しいセッションへ切り替えるか
+    // true の場合、maxUses はプロセスではなくセッションあたりの利用回数を表す
+    resetsSessionOnMaxUses: boolean;
 };
 
 export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
@@ -23,6 +26,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         command: 'claude',
         packageName: '@anthropic-ai/claude-code',
         requiresModel: false,
+        resetsSessionOnMaxUses: false,
     },
     {
         id: 'codex',
@@ -30,6 +34,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         command: 'codex',
         packageName: '@openai/codex',
         requiresModel: false,
+        resetsSessionOnMaxUses: false,
     },
     {
         id: 'grok',
@@ -37,6 +42,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         command: 'grok',
         packageName: '@xai-official/grok',
         requiresModel: false,
+        resetsSessionOnMaxUses: false,
     },
     {
         id: 'opencode-ollama',
@@ -45,6 +51,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         ollamaIntegration: 'opencode',
         packageName: 'Ollama + opencode',
         requiresModel: true,
+        resetsSessionOnMaxUses: true,
     },
     {
         id: 'pi-ollama',
@@ -53,6 +60,7 @@ export const AGENT_CLI_DEFINITIONS: AgentCliDefinition[] = [
         ollamaIntegration: 'pi',
         packageName: 'Ollama + pi',
         requiresModel: true,
+        resetsSessionOnMaxUses: true,
     },
 ];
 

@@ -4,7 +4,8 @@ import type { AgentCliId } from '../agent-catalog';
 export type AgentCliConfig = {
     // 同時起動できるエージェント数
     maxConcurrency: number;
-    // 1プロセスを再作成するまでの最大利用回数
+    // 最大利用回数。1プロセスを再作成するまでの利用回数
+    // (カタログ定義の resetsSessionOnMaxUses が true の Agent CLI では、新しいセッションへ切り替えるまでの1セッションあたりの利用回数)
     maxUses: number;
     // Agent CLI へ明示的に渡すモデル名 (Ollama 経由の Agent CLI で使用)。不要な Agent では null
     modelName: string | null;

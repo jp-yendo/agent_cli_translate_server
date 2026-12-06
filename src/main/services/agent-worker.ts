@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
 import { AGENT_EXECUTION_TIMEOUT_MS, getAppRootDir } from '../../shared/constants';
-import { getOllamaIntegration, type AgentCliId } from '../../shared/agent-catalog';
+import { getAgentCliDefinition, getOllamaIntegration, type AgentCliId } from '../../shared/agent-catalog';
 import { cliEnvironment } from '../utils/cli-environment';
 import { buildCliLaunchPlan } from '../utils/cli-spawn';
 import { lookupCommand } from './agent-detector';
@@ -20,6 +20,14 @@ export type { TranslationRequest } from './prompt-builder';
 // - grok / OpenCode (Ollama): ACP (JSON-RPC over stdio) の常駐プロセスを維持する
 // - codex: app-server (JSONL over stdio) の常駐プロセスを維持する
 // - pi (Ollama): pi の RPC モード (JSONL over stdio) の常駐プロセスを維持する
+//
+// コンテキスト肥大防止のため、利用回数が最大利用回数 (maxUses) に達すると会話履歴を破棄する
+// (方式はカタログ定義の resetsSessionOnMaxUses で決まる):
+// - pi (Ollama) / OpenCode (Ollama): 同一プロセスのまま新しいセッションへ切り替え、利用回数を 0 に戻す
+//   (切り替えに失敗した場合はプロセスを作り直す)
+// - claude-code / codex / grok: プロセスを作り直す
+//
+// dispose 後に起動が完了した子プロセスは保持せずに終了させる
 //
 // ワーカー (スロット) の終了は保持期間の経過・サーバー停止・アプリ終了時のみ
 
@@ -94,6 +102,16 @@ async function spawnCli(resolvedPath: string, args: string[], extraEnv: NodeJS.P
     // (失敗自体は close / error イベント経由で報告される)
     child.stdin?.on('error', () => {});
     return child;
+}
+
+// ワーカーが dispose 済みの場合、起動した子プロセスを保持せずに終了させて起動を失敗させる
+// (dispose 済みのワーカーからは子プロセスを終了できず、取り残されるため)
+function discardIfDisposed(child: ChildProcess, disposed: boolean): void {
+    if (!disposed) return;
+    // 起動失敗等の error イベントでメインプロセスが落ちないよう、受け口を付けてから終了させる
+    child.on('error', () => {});
+    killProcessTree(child);
+    throw new Error('Worker is already disposed');
 }
 
 function waitForSpawn(child: ChildProcess): Promise<void> {
@@ -205,6 +223,7 @@ class PersistentCodexWorker implements TranslationWorker {
 
     private async startSession(): Promise<string> {
         const child = await spawnCli(this.resolvedPath, ['app-server', '--stdio']);
+        discardIfDisposed(child, this.disposed);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -452,6 +471,7 @@ class PersistentClaudeWorker implements TranslationWorker {
     private async startProcess(): Promise<ChildProcess> {
         const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
         const child = await spawnCli(this.resolvedPath, args);
+        discardIfDisposed(child, this.disposed);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -606,6 +626,18 @@ function ollamaLaunchEnv(ollamaHost: string | null): NodeJS.ProcessEnv {
     return ollamaHost ? { OLLAMA_HOST: ollamaHost } : {};
 }
 
+// OpenCode (Ollama) の起動時に ollama launch を経由して opencode へ渡す環境変数
+const OPENCODE_LAUNCH_ENV: NodeJS.ProcessEnv = {
+    // SQLite DB をメモリ上に置き、翻訳のセッションをディスクへ保存しない
+    OPENCODE_DB: ':memory:',
+    // ログはエラーのみ出力する (--log-level と異なり、内部で起動する serve --stdio の子プロセスにも適用される)
+    OPENCODE_LOG_LEVEL: 'error',
+    // 翻訳では不要なファイル監視 (設定ディレクトリ、/ と /etc) を行わない
+    OPENCODE_DISABLE_FILEWATCHER: '1',
+    // 起動ごとの models.opencode.ai からのモデル情報取得を行わない
+    OPENCODE_DISABLE_MODELS_FETCH: '1',
+};
+
 // grok / OpenCode (Ollama) 用の常駐ワーカー
 // ACP (Agent Client Protocol) の stdio モードで JSON-RPC により対話する
 class AcpWorker implements TranslationWorker {
@@ -615,11 +647,15 @@ class AcpWorker implements TranslationWorker {
     private stderrTail = '';
     private nextRequestId = 1;
     private readonly pendingById = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
-    private ready: Promise<string> | null = null;
+    private ready: Promise<void> | null = null;
+    // 翻訳に使う現在のセッション (起動完了時に設定し、セッションの切り替えで置き換える)
+    private sessionId: string | null = null;
     private processStartedAtValue = 0;
     private useCount = 0;
     private messageChunks = '';
     private promptInFlight = false;
+    // 最大利用回数への到達時に、プロセスを作り直さず新しいセッションへ切り替えるか
+    private readonly resetsSessionOnMaxUses: boolean;
 
     constructor(
         readonly index: number,
@@ -628,7 +664,9 @@ class AcpWorker implements TranslationWorker {
         private readonly maxUses: number,
         private readonly modelName: string | null,
         private readonly ollamaHost: string | null
-    ) {}
+    ) {
+        this.resetsSessionOnMaxUses = getAgentCliDefinition(agentId).resetsSessionOnMaxUses;
+    }
 
     get alive(): boolean {
         return !this.disposed;
@@ -684,7 +722,7 @@ class AcpWorker implements TranslationWorker {
     }
 
     // プロセスを起動し、ACP の初期化とセッション作成を行う
-    private async startSession(): Promise<string> {
+    private async startSession(): Promise<void> {
         let args: string[];
         if (this.agentId === 'grok') {
             args = ['agent', 'stdio'];
@@ -695,10 +733,13 @@ class AcpWorker implements TranslationWorker {
             // opencode acp は --cwd オプションを持たないため、作業ディレクトリはプロセスの cwd で指定する
             args = ['launch', integration, '--model', this.modelName, '--yes', '--', 'acp'];
         }
-        const env = this.agentId === 'opencode-ollama' ? ollamaLaunchEnv(this.ollamaHost) : {};
+        const env =
+            this.agentId === 'opencode-ollama' ? { ...ollamaLaunchEnv(this.ollamaHost), ...OPENCODE_LAUNCH_ENV } : {};
         const child = await spawnCli(this.resolvedPath, args, env);
+        discardIfDisposed(child, this.disposed);
         this.stdoutBuffer = '';
         this.stderrTail = '';
+        this.sessionId = null;
         this.useCount = 0;
         child.stdout?.on('data', (chunk: string) => this.handleStdout(chunk));
         child.stderr?.on('data', (chunk: string) => {
@@ -719,11 +760,16 @@ class AcpWorker implements TranslationWorker {
             protocolVersion: 1,
             clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
         });
+        this.sessionId = await this.createSession();
+    }
+
+    // 起動中のプロセスに会話履歴を持たない新しいセッションを作成し、その ID を返す
+    private async createSession(): Promise<string> {
         const session = (await this.request('session/new', {
             cwd: getWorkerCwd(),
             mcpServers: [],
-        })) as { sessionId?: string };
-        if (!session.sessionId) {
+        })) as { sessionId?: string } | undefined;
+        if (!session?.sessionId) {
             throw new Error(`${this.agentId} did not return a session id`);
         }
         return session.sessionId;
@@ -801,6 +847,7 @@ class AcpWorker implements TranslationWorker {
         }
         this.child = null;
         this.ready = null;
+        this.sessionId = null;
         const pendings = [...this.pendingById.values()];
         this.pendingById.clear();
         for (const pending of pendings) {
@@ -808,16 +855,33 @@ class AcpWorker implements TranslationWorker {
         }
     }
 
-    // コンテキスト肥大防止のため、利用回数超過時はプロセスのみ作り直す
+    // プロセスのみ作り直し、新しいプロセスの起動完了を待つ (スロットは維持する)
     private async recycleProcess(): Promise<void> {
         if (this.child) {
             const child = this.child;
             this.child = null;
-            this.ready = null;
             killProcessTree(child);
         }
         this.ready = null;
+        this.sessionId = null;
         await this.warmUp();
+    }
+
+    // 同一プロセスで新しいセッションを作成して切り替え、利用回数を 0 に戻す
+    // 古いセッションは session/close で解放し、session/delete で保存先から削除する
+    // いずれかの要求が失敗した場合はプロセスを作り直す
+    private async resetSession(previousSessionId: string): Promise<void> {
+        let nextSessionId: string;
+        try {
+            nextSessionId = await this.createSession();
+            await this.request('session/close', { sessionId: previousSessionId });
+            await this.request('session/delete', { sessionId: previousSessionId });
+        } catch {
+            await this.recycleProcess();
+            return;
+        }
+        this.sessionId = nextSessionId;
+        this.useCount = 0;
     }
 
     run(request: TranslationRequest): Promise<string> {
@@ -835,7 +899,7 @@ class AcpWorker implements TranslationWorker {
         }
         const execution = (async () => {
             await this.warmUp();
-            const sessionId = await this.ready;
+            const sessionId = this.sessionId;
             if (!sessionId) throw new Error(`${this.agentId} ACP session is not ready`);
             this.messageChunks = '';
             this.promptInFlight = true;
@@ -847,7 +911,11 @@ class AcpWorker implements TranslationWorker {
                 this.useCount += 1;
                 const response = this.messageChunks;
                 if (this.useCount >= this.maxUses) {
-                    await this.recycleProcess();
+                    if (this.resetsSessionOnMaxUses) {
+                        await this.resetSession(sessionId);
+                    } else {
+                        await this.recycleProcess();
+                    }
                 }
                 return response;
             } finally {
@@ -877,6 +945,7 @@ class AcpWorker implements TranslationWorker {
             killProcessTree(child);
         }
         this.ready = null;
+        this.sessionId = null;
     }
 }
 
@@ -902,7 +971,7 @@ type PiRpcRecord = {
     command?: string;
     success?: boolean;
     error?: string;
-    data?: { disposition?: string; model?: unknown };
+    data?: { disposition?: string; model?: unknown; cancelled?: boolean };
     assistantMessageEvent?: { type?: string; delta?: string };
     message?: {
         role?: string;
@@ -942,6 +1011,8 @@ class PiRpcWorker implements TranslationWorker {
         resolve(text: string): void;
         reject(error: Error): void;
     } | null = null;
+    // 最大利用回数への到達時に、プロセスを作り直さず新しいセッションへ切り替えるか
+    private readonly resetsSessionOnMaxUses: boolean;
 
     constructor(
         readonly index: number,
@@ -950,7 +1021,9 @@ class PiRpcWorker implements TranslationWorker {
         private readonly maxUses: number,
         private readonly modelName: string | null,
         private readonly ollamaHost: string | null
-    ) {}
+    ) {
+        this.resetsSessionOnMaxUses = getAgentCliDefinition(agentId).resetsSessionOnMaxUses;
+    }
 
     get alive(): boolean {
         return !this.disposed;
@@ -1013,6 +1086,7 @@ class PiRpcWorker implements TranslationWorker {
         // ollama launch pi が --provider ollama --model <モデル名> を付加して pi を起動する
         const args = ['launch', integration, '--model', this.modelName, '--yes', '--', ...PI_RPC_ARGS];
         const child = await spawnCli(this.resolvedPath, args, ollamaLaunchEnv(this.ollamaHost));
+        discardIfDisposed(child, this.disposed);
         this.stdoutBuffer = '';
         this.stderrTail = '';
         this.useCount = 0;
@@ -1126,7 +1200,7 @@ class PiRpcWorker implements TranslationWorker {
         run?.reject(error);
     }
 
-    // コンテキスト肥大防止のため、利用回数超過時はプロセスのみ作り直す
+    // プロセスのみ作り直し、新しいプロセスの起動完了を待つ (スロットは維持する)
     private async recycleProcess(): Promise<void> {
         if (this.child) {
             const child = this.child;
@@ -1135,6 +1209,20 @@ class PiRpcWorker implements TranslationWorker {
         }
         this.ready = null;
         await this.warmUp();
+    }
+
+    // 同一プロセスのまま new_session で会話履歴を破棄し、利用回数を 0 に戻す
+    // 要求が失敗した場合、または切り替えが取り消された (cancelled) 場合はプロセスを作り直す
+    private async resetSession(): Promise<void> {
+        const reset = await this.request('new_session').then(
+            data => (data as PiRpcRecord['data'])?.cancelled !== true,
+            () => false
+        );
+        if (!reset) {
+            await this.recycleProcess();
+            return;
+        }
+        this.useCount = 0;
     }
 
     run(request: TranslationRequest): Promise<string> {
@@ -1173,7 +1261,11 @@ class PiRpcWorker implements TranslationWorker {
             const text = await settled;
             this.useCount += 1;
             if (this.useCount >= this.maxUses) {
-                await this.recycleProcess();
+                if (this.resetsSessionOnMaxUses) {
+                    await this.resetSession();
+                } else {
+                    await this.recycleProcess();
+                }
             }
             return text;
         })();
