@@ -11,18 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- You can now translate with pi through Ollama (pi 0.99.0 or later).
+- You can now translate with pi through Ollama (pi 0.99.0 or later), shown as "ollama / pi". Install pi yourself beforehand, and pick its model from the models in the Ollama set under "API connection".
 
 ### Changed
 
-- OpenCode (Ollama) and pi (Ollama):
-  - You pick the model from a list of the models in your Ollama instead of typing its name. They use the Ollama set under "API connection".
+- OpenCode (Ollama):
+  - Now requires OpenCode 2.
+  - You pick the model from a list of the models in your Ollama instead of typing its name. It uses the Ollama set under "API connection".
   - If that model is not in Ollama, the server does not start and tells you why.
-  - They appear only when OpenCode or pi is installed, and the app never installs them for you. Install them yourself beforehand.
-  - They are labeled "ollama / opencode" and "ollama / pi" so you can tell them apart.
+  - It appears only when OpenCode is installed, and the app never installs it for you. Install it yourself beforehand.
+  - It is now shown as "ollama / opencode".
   - Translation pauses less: when the usage limit is reached, a new conversation starts without restarting the agent. The setting is now called "Maximum session uses".
-- OpenCode (Ollama) now requires OpenCode 2, and its translations no longer appear in your OpenCode history.
-- macOS 13 or later is now required.
+  - Translations no longer appear in your OpenCode history.
 
 ### Fixed
 
