@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron';
+import { getSendableWebContents } from './renderer-ipc';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -8,7 +9,10 @@ export function setMainWindow(window: BrowserWindow | null) {
 
 function sendToRenderer(level: 'log' | 'error' | 'warn' | 'info' | 'debug', ...args: any[]) {
     // Send to renderer process for DevTools output
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    // レンダラーが落ちている間に送信すると、送信失敗の警告がこの関数へ戻って無限ループになるため、
+    // 送信できる状態か判定してから送る (詳細は renderer-ipc.ts を参照)
+    const webContents = getSendableWebContents(mainWindow);
+    if (webContents) {
         try {
             // Serialize arguments for IPC (handle objects, errors, etc.)
             const serializedArgs = args.map(arg => {
@@ -38,7 +42,7 @@ function sendToRenderer(level: 'log' | 'error' | 'warn' | 'info' | 'debug', ...a
                     };
                 }
             });
-            mainWindow.webContents.send('main:console', { level, args: serializedArgs });
+            webContents.send('main:console', { level, args: serializedArgs });
         } catch (error) {
             // Ignore errors when sending to renderer
         }

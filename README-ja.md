@@ -107,7 +107,7 @@ curl "http://localhost:4660/translate?from=en&to=ja&text=Hello"
 ## 2. 対応OS
 
 - Windows 10/11
-- macOS 10.15+
+- macOS 13+
 - Linux (Debian系/RHEL系)
 
 注記: 本プロジェクトは Windows ではコード署名を行っていません。SmartScreen が警告を表示する場合は「詳細情報」→「実行」を選択してください。

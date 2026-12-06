@@ -1,4 +1,3 @@
-import { BrowserWindow } from 'electron';
 import { IPC_CHANNELS } from '../../shared/constants';
 import { getAgentCliDefinition } from '../../shared/agent-catalog';
 import { getApiProviderDefinition, isApiProviderId, type ApiProviderId } from '../../shared/api-provider-catalog';
@@ -13,6 +12,7 @@ import { createTranslationWorker, type TranslationWorker } from './agent-worker'
 import { addLog } from './log-service';
 import { loadSettings } from './settings-store';
 import { TranslationServer } from './translation-server';
+import { broadcastToRenderers } from '../utils/renderer-ipc';
 
 // 翻訳サーバー全体のライフサイクル管理
 // Listen できるのはアプリ全体で1つの翻訳エンジン (Agent CLI / API プロバイダー) のみ
@@ -49,12 +49,7 @@ export function getServerStatus(): ServerStatus {
 }
 
 function broadcastStatus(): void {
-    const status = getServerStatus();
-    for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-            win.webContents.send(IPC_CHANNELS.SERVER_STATUS_CHANGED, status);
-        }
-    }
+    broadcastToRenderers(IPC_CHANNELS.SERVER_STATUS_CHANGED, getServerStatus());
 }
 
 export async function startServer(engineId: EngineId): Promise<ServerStatus> {

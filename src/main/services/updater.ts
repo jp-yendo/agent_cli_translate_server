@@ -2,6 +2,7 @@ import { BrowserWindow } from 'electron';
 import { autoUpdater, type UpdateInfo, type ProgressInfo } from 'electron-updater';
 import { IPC_CHANNELS } from '../../shared/constants';
 import type { UpdateState } from '../../shared/types';
+import { broadcastToRenderers } from '../utils/renderer-ipc';
 
 // electron-updater は dev 実行ではアップデート情報を取得しないので、本番ビルドのみで動作させる
 const isDev = process.env.NODE_ENV === 'development' || process.argv.includes('--dev');
@@ -29,10 +30,7 @@ let installingUpdate = false;
 
 function broadcastState(next: UpdateState) {
     currentState = next;
-    for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue;
-        win.webContents.send(IPC_CHANNELS.UPDATER_STATE_CHANGED, currentState);
-    }
+    broadcastToRenderers(IPC_CHANNELS.UPDATER_STATE_CHANGED, currentState);
 }
 
 export function getUpdateState(): UpdateState {

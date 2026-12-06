@@ -107,7 +107,7 @@ Settings are stored in `~/.agent_cli_translate_server/settings.json`.
 ## 2. Supported OS
 
 - Windows 10/11
-- macOS 10.15+
+- macOS 13+
 - Linux (Debian/RHEL families)
 
 Note: This project does not code-sign Windows builds. If SmartScreen shows a warning, choose "More info" then "Run anyway".
